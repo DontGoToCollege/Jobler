@@ -14,7 +14,8 @@ const STATUS = { new: 'Not started', drafting: 'Drafting', ready: 'Ready to send
 
 const questions = (S, qs, prefix) => qs.map((q, i) => `<div class="need"><label for="${prefix}${i}">${esc(q.ask)}</label>
   <small>${esc(q.why)}</small>
-  <textarea class="short" id="${prefix}${i}" data-typed="${prefix}${i}" placeholder="${esc(q.example)}">${esc(S.typed[prefix + i])}</textarea>
+  <textarea class="short" id="${prefix}${i}" data-typed="${prefix}${i}" placeholder="Your answer">${esc(S.typed[prefix + i])}</textarea>
+  ${q.example && !S.typed[prefix + i] ? `<blockquote>${esc(q.example)}</blockquote><div class="row">${btn('Use this answer', 'useanswer', `${prefix}:${i}`)}<small>Only if it's true. You can edit it after.</small></div>` : ''}
   <div class="row">${partPick(`data-typed="${prefix}part${i}" id="${prefix}part${i}"`, S.typed[`${prefix}part${i}`] || 'did')}</div></div>`).join('');
 
 const factRow = f => `${f.asked ? `<small>${esc(f.asked)}</small>` : ''}<div class="fact"><textarea class="short" aria-label="What you did" id="fact-${f.id}" data-save="fact:${f.id}:text">${esc(f.text)}</textarea>
@@ -60,7 +61,18 @@ function you(S) {
     ${p.education.map((e, i) => `<div class="fields">${field('School', `edu:${i}:school`, e.school)}${field('Qualification', `edu:${i}:credential`, e.credential)}${field('Dates', `edu:${i}:dates`, e.dates)}</div><div>${btn('Remove', 'deledu', i, 'link')}</div>`).join('')}
     <div>${btn('Add education', 'addedu')}</div>
     <label>Certificates and licences, one per line<textarea class="short" id="certs" data-save="profile::certs">${esc(p.certs.join('\n'))}</textarea></label></section>
+  ${applying(S)}
   <details><summary>Replace my resume with a newer one</summary><section class="panel"><p>This replaces your details, jobs and the facts from your old resume. Your answers and anything you added stay.</p>${bring}</section></details>`;
+}
+
+const APPLY = { authorized: ['Are you allowed to work in the country you are applying in?', 'Yes, US citizen'], sponsor: ['Do you need visa sponsorship, now or later?', 'No'], start: ['When could you start?', 'Two weeks after an offer'], pay: ['What pay should forms say you expect?', '$65,000, or "negotiable"'], address: ['Street address and ZIP code, for forms that insist', ''], relocate: ['Would you relocate?', 'No'], travel: ['How much would you travel?', 'Up to 10%'], references: ['What should it say about references?', 'Available on request'] };
+
+function applying(S) {
+  const a = S.profile.apply || {};
+  return `<section class="panel"><h3>Answers application forms always ask for</h3><p>Fill these in once and Claude uses them whenever it fills in a form for you. Anything left blank, it asks you.</p>
+    <div class="fields">${Object.entries(APPLY).map(([k, [label, hint]]) => field(label, `apply::${k}`, a[k], `placeholder="${esc(hint)}"`)).join('')}</div>
+    <label>Anything else that keeps coming up<textarea class="short" id="apply--other" data-save="apply::other" placeholder="I have a clean driving licence. I can work weekends.">${esc(a.other)}</textarea></label>
+    <small>Don't put ID, bank or Social Security numbers here. Questions about race, gender, disability or veteran status are yours to answer or skip on the form.</small></section>`;
 }
 
 function goals(S) {
@@ -82,7 +94,7 @@ const scoreBox = s => s?.total == null ? '<div class="score">–<small>not score
 function jobs(S) {
   const sorted = S.jobs.filter(j => j.status !== 'closed').sort((a, b) => (b.score?.total ?? -1) - (a.score?.total ?? -1));
   return `<div class="intro"><h2>Jobs worth your time</h2><p>The score is how well a job fits you and your goals. It isn't the odds of being hired, which nobody can know.</p></div>
-  <div class="two even"><section class="panel"><h3>Search the job boards</h3><p>Uses your Goals, through your own Indeed, ZipRecruiter and Dice connections.</p><div>${btn('Find jobs', 'search', '', 'main')}</div>${S.boardNotes.map(n => `<p class="small warn">${esc(n)}</p>`).join('')}</section>
+  <div class="two even"><section class="panel"><h3>Search the job boards</h3><p>Uses your Goals, through your own Indeed, ZipRecruiter and Dice connections.</p><div>${btn('Find jobs', 'search', '', 'main')}</div>${S.boardNotes.map(n => `<p class="small warn">${esc(n)}</p>`).join('')}<small>Jobs are found and scored with AI. Check the details with the employer before you apply.</small></section>
   <section class="panel"><h3>Add one you found</h3><p>From LinkedIn, a company site, anywhere.</p><label>Posting text<textarea id="posting" data-typed="posting">${esc(S.typed.posting)}</textarea></label>
     <label>Link, if you have it<input id="postingurl" data-typed="postingurl" value="${esc(S.typed.postingurl)}" placeholder="https://"></label><div>${btn('Add this job', 'paste')}</div></section></div>
   ${sorted.length > 1 ? `<div class="row">${btn('Score them all again', 'scoreall')}<small>Do this after changing your facts or goals.</small></div>` : ''}<section>${sorted.map(j => `<article class="job">${scoreBox(j.score)}<div><h3>${esc(j.title)}</h3><p>${esc([j.company, j.location, j.salary || 'pay not stated', j.posted].filter(Boolean).join(' · '))}</p>
@@ -108,13 +120,15 @@ function paper(S, d) {
 
 const SPOT = w => ({ headline: 'Headline', summary: 'Summary', letter: 'Cover letter' }[w] || 'Bullet');
 
+const hostOf = u => { try { return new URL(u).hostname; } catch { return ''; } };
+
 function tailor(S) {
   const j = S.jobs.find(x => x.id === S.jobId);
   if (!j) return `<div class="intro"><h2>Pick a job to tailor for</h2><p>Each application gets its own resume and letter, built around what that employer needs.</p></div>
     <section>${S.jobs.map(x => `<article class="job">${scoreBox(x.score)}<div><h3>${esc(x.title)}</h3><p>${esc(x.company)}</p><div>${btn('Tailor for this', 'open', x.id)}</div></div></article>`).join('') || '<p>Add a job on the <a href="#jobs">Jobs tab</a> first.</p>'}</section>`;
   const d = S.drafts.find(x => x.id === j.id), plan = d?.plan;
   const head = `<div class="intro"><h2>${esc(j.title)}</h2><p>${esc([j.company, j.location, j.salary].filter(Boolean).join(' · '))}</p><div class="row">${out(j.url, 'View posting', j.id)}<label class="row" style="display:flex">Status <select id="status" style="width:auto" data-save="job:${j.id}:status">${Object.entries(STATUS).map(([k, v]) => opt(k, j.status, v)).join('')}</select></label></div></div>`;
-  if (!j.text) return `${head}<section class="panel"><h3>Add the full posting</h3><p>The listing only has a summary. Tailoring needs the whole thing.</p>${j.board === 'Indeed' ? `<div>${btn('Get it from Indeed', 'full', j.id, 'main')}</div>` : ''}<label>Posting text<textarea id="text-${j.id}" data-typed="text${j.id}">${esc(S.typed['text' + j.id])}</textarea></label><div>${btn('Use this text', 'usetext', j.id)}</div></section>`;
+  if (!j.text) return `${head}<section class="panel"><h3>Add the full posting</h3><p>The listing only has a summary. Tailoring needs the whole thing.</p>${['Indeed', 'Dice'].includes(j.board) ? `<div>${btn(`Get it from ${j.board}`, 'full', j.id, 'main')}</div>` : ''}<label>Posting text<textarea id="text-${j.id}" data-typed="text${j.id}">${esc(S.typed['text' + j.id])}</textarea></label><div>${btn('Use this text', 'usetext', j.id)}</div></section>`;
   if (!plan) return `${head}<section class="panel"><h3>First, a plan</h3><p>Claude reads the posting for what they're really hiring for, then goes through everything you've done to find what speaks to it. You'll see the match before anything is written.</p><div>${btn('Plan my application', 'plan', j.id, 'main')}</div></section>`;
   const cover = d.written ? coverage(plan.terms, d) : null, issues = d.review?.issues || [];
   const left = `<div class="col"><section class="panel"><h3>Your angle</h3><p>${esc(plan.angle)}</p><p class="small"><b>What they're hiring for:</b> ${esc(plan.hiringFor)}</p>${plan.leaveOut ? `<p class="small"><b>Play down:</b> ${esc(plan.leaveOut)}</p>` : ''}</section>
@@ -132,7 +146,14 @@ function tailor(S) {
     <p class="small"><b>Their words you use:</b> ${esc(cover.used.join(', ') || 'none')}</p>${cover.missing.length ? `<p class="small"><b>Not used:</b> ${esc(cover.missing.join(', '))}. Add one only if it's true of you.</p>` : ''}</section>`;
   const form = `<section class="panel"><h3>Questions on their form</h3><label>Paste a question<textarea class="short" id="question" data-typed="question" placeholder="Why do you want to work here?">${esc(S.typed.question)}</textarea></label><div>${btn('Draft an answer', 'answer', j.id)}</div>
     ${(d.answers || []).map((x, i) => `<div class="issue"><p><b>${esc(x.q)}</b></p><blockquote>${esc(x.a)}</blockquote><div>${btn('Copy', 'copyanswer', i, 'link')}</div></div>`).join('')}</section>`;
-  return `${head}<div class="two"><div class="col">${check}${form}<details><summary>The plan behind this</summary>${left}</details></div>${right}</div>`;
+  const hosted = /(^|\.)(indeed|linkedin)\.com$/.test(hostOf(j.applyUrl));
+  const send = `<section class="panel"><h3>Send it</h3>
+    ${j.direct ? '<p>This one can go straight through ZipRecruiter, with no form to fill in.</p>' : `<label>The employer's own application page<input id="applyurl" data-save="job:${j.id}:applyUrl" value="${esc(j.applyUrl)}" placeholder="https://"></label>
+    <small>${j.board === 'Indeed' ? 'On the Indeed posting, press "Apply on company site" and paste the address it opens. ' : 'Open the posting, press Apply, and paste the address it opens. '}If you leave it blank, Claude looks for the job on the employer's site.</small>`}
+    ${hosted ? '<p class="warn">Claude can\'t fill in forms on Indeed or LinkedIn, because both ban it. Apply there yourself with the files and answers here, or find the job on the employer\'s own site.</p>' : ''}
+    <ol><li>Download your resume and letter.</li><li>Copy the request and paste it into a new chat in the Claude desktop app, with the Jobler plugin installed.</li><li>Claude fills in the form and shows you every answer. Nothing is sent until you say yes.</li></ol>
+    <div>${btn('Copy the request', 'handoff', j.id, 'main')}</div></section>`;
+  return `${head}<div class="two"><div class="col">${check}${send}${form}<details><summary>The plan behind this</summary>${left}</details></div>${right}</div>`;
 }
 
 function applied(S) {

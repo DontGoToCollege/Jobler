@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "jobler",
+  "description": "The Jobler plugin: fills in job applications for you.",
+  "owner": { "name": "DontGoToCollege", "url": "https://github.com/DontGoToCollege" },
+  "plugins": [
+    {
+      "name": "jobler",
+      "description": "Fills in job applications from your Jobler data in your browser. Nothing is submitted until you say yes.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

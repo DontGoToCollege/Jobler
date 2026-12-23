@@ -4,15 +4,15 @@ import { guard, fit } from './check.js';
 import { load, put, patch, refresh, remove } from './store.js';
 import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
 import { draw } from './views.js';
+import { BOARDS, open, readResults, readPosting } from './boards.js';
 
-export const VERSION = '0.3.0';
-const BOARDS = { Indeed: ['search_jobs', 'get_job_details'], ZipRecruiter: ['search_jobs'], Dice: ['search_jobs'] };
+export const VERSION = '0.4.0';
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
 
 export const S = {
   tab: 'you', jobId: '', saved: false, stuck: false, busy: '', typed: {}, asks: [], boardNotes: [], differences: [], suggest: [], mic: 'off', version: VERSION,
-  profile: { name: '', contact: {}, roles: [], education: [], certs: [], extra: '' },
+  profile: { name: '', contact: {}, roles: [], education: [], certs: [], extra: '', apply: {} },
   goals: { path: 'same', roles: '', why: '', strengths: '', avoid: '', salary: '', location: '', remote: 'any' },
   facts: [], jobs: [], drafts: [],
 };
@@ -95,7 +95,7 @@ async function importText(text) {
     const was = before.find(x => x.id === f.roleId);
     f.roleId = roles.find(x => was && x.employer.toLowerCase() === was.employer.toLowerCase() && x.title.toLowerCase() === was.title.toLowerCase())?.id || '';
   }
-  S.profile = { extra: S.profile.extra || '', name: str(r.name), contact: Object.fromEntries(['email', 'phone', 'location', 'link'].map(k => [k, str(r.contact?.[k])])), roles,
+  S.profile = { extra: S.profile.extra || '', apply: S.profile.apply || {}, name: str(r.name), contact: Object.fromEntries(['email', 'phone', 'location', 'link'].map(k => [k, str(r.contact?.[k])])), roles,
     education: list(r.education).map(e => ({ school: str(e.school), credential: str(e.credential), dates: str(e.dates) })), certs: list(r.certs).map(str).filter(Boolean) };
   const fresh = list(r.facts).filter(f => str(f.text)).map(f => ({ id: newId('f'), roleId: ids[f.roleId] || '', text: str(f.text), part: ['led', 'did', 'helped'].includes(f.part) ? f.part : 'did', from: 'resume' }));
   S.facts = [...fresh, ...kept];
@@ -172,6 +172,8 @@ function addFact(roleId, text, from, part = 'did', asked = '') {
 /// Saves typed answers to a set of questions as facts. The question is kept apart: a number in it is not evidence.
 function keepAnswers(questions, prefix) {
   let n = 0;
+  const gap = questions.findIndex((_, i) => /_{2,}/.test(S.typed[prefix + i] || ''));
+  need(gap < 0, 'Fill in the ___ in your answers first, or take that part out.');
   questions.forEach((q, i) => {
     const a = str(S.typed[prefix + i]);
     if (!a) return;
@@ -183,8 +185,12 @@ function keepAnswers(questions, prefix) {
 
 // ---- Jobs
 
+/// The same job turns up on several boards, with a new link each time and the place written differently.
+const city = x => str(x).split(',')[0].toLowerCase(), alike = (a, b) => str(a).toLowerCase() === str(b).toLowerCase();
+const sameJob = (a, b) => (a.url && a.url === b.url) || (alike(a.title, b.title) && alike(a.company, b.company) && (!city(a.location) || !city(b.location) || city(a.location) === city(b.location)));
+
 function addJob(j) {
-  const same = S.jobs.find(x => (j.url && x.url === j.url) || (x.title === j.title && x.company === j.company && x.location === j.location));
+  const same = S.jobs.find(x => sameJob(x, j));
   if (same) return null;
   const full = { id: newId('j'), status: 'new', found: Date.now(), ...j };
   S.jobs.unshift(full); saveJob(full);
@@ -202,33 +208,28 @@ async function score(jobs) {
   }
 }
 
-function textOf(r) {
-  const text = list(r.content).filter(c => c.type === 'text').map(c => c.text).join('\n') || JSON.stringify(r.payload ?? '');
-  try { const inner = JSON.parse(text)?.result; if (typeof inner === 'string') return inner; } catch { /* plain text already */ }
-  return text;
-}
-
 /// How each board did in this search. Connections are asked for one at a time, and a board only gets a note if it never answered.
 let answered = new Set(), trouble = new Map();
 
-async function boardTool(mcp, board, tool, seen) {
+/// `take` gets the raw result and returns what Claude should see of it.
+async function boardTool(mcp, board, tool, take) {
   let info = null;
   try { info = await mcp.describeTool(board, tool); } catch { /* not allowed yet: the first call asks, then the schema is readable */ }
   const schema = info?.inputSchema, fits = schema?.type === 'object' && JSON.stringify(schema).length < 4000;
   return {
     name: `${board.toLowerCase()}_${tool}`,
-    description: `${board}: ${str(info?.description).slice(0, 700) || (tool === 'search_jobs' ? 'searches job openings' : 'gets one job posting in full')}. Returns the board's own results.${fits ? '' : ' If the arguments are wrong, the error lists the right ones.'}`,
+    description: `${board}: ${str(info?.description).slice(0, 700) || (tool === 'search_jobs' ? 'searches job openings' : 'gets one job posting in full')}. Returns its results as a list.${fits ? '' : ' If the arguments are wrong, the error lists the right ones.'}`,
     inputSchema: fits ? schema : { type: 'object', additionalProperties: true },
     async execute(input, { signal }) {
       const call = () => mcp.callTool(board, tool, input, { signal });
       try {
-        const out = textOf(await call().catch(async e => {
+        const result = await call().catch(async e => {
           if (!e.retryable) throw e;
           await new Promise(r => setTimeout(r, Math.min(e.retryAfterMs || 1500, 15000) + Math.random() * 500));
           return call();
-        }));
-        seen.push(out); answered.add(board);
-        return out.slice(0, 24000);
+        });
+        answered.add(board);
+        return take(result);
       } catch (e) {
         if (e.code !== 'tool_error' && e.code !== 'bad_request') { trouble.set(board, e.code); throw new Error(`${board} is not available. Carry on without it.`); }
         const d = await mcp.describeTool(board, tool).catch(() => null);
@@ -241,6 +242,7 @@ const boardNote = (b, code) => ({
   server_not_connected: `${b} isn't connected. Add it in Claude under Settings, Connectors.`,
   needs_reauth: `${b} needs you to sign in again, under Settings, Connectors.`,
   not_in_manifest: `${b} is switched off for Jobler.`, consent_required: `${b} is switched off for Jobler.`,
+  unreadable: `${b} answered in a way Jobler couldn't read. Tell Claude, so it can be fixed.`,
 }[code] || `${b} couldn't be reached (${code || 'no reason given'}). If you haven't connected it, add it in Claude under Settings, Connectors.`);
 
 async function search() {
@@ -260,31 +262,32 @@ async function search() {
   }
   S.boardNotes = [...trouble].map(([b, code]) => boardNote(b, code));
   need(ready.length, 'No job boards are connected yet. In Claude, open Settings, then Connectors, and add Indeed, ZipRecruiter or Dice.');
-  const seen = [], tools = await Promise.all(ready.map(b => boardTool(mcp, b, 'search_jobs', seen)));
+  // Claude sees numbered jobs without links, and answers with numbers.
+  const found = new Map();
+  const tools = await Promise.all(ready.map(b => boardTool(mcp, b, 'search_jobs', result => {
+    const jobs = readResults(b, result);
+    if (!jobs.length && String(open(result)).length > 400) trouble.set(b, 'unreadable');
+    return jobs.map(j => { const n = found.size + 1; found.set(n, j); return { n, title: j.title, company: j.company, location: j.location, salary: j.salary, posted: j.posted, summary: j.summary.slice(0, 400) }; });
+  })));
   const r = await ask(`Searching ${ready.join(', ')}…`, P.searchJobs(S.goals), { modelTier: 'default', tools });
-  const raw = seen.join('\n').replace(/\\\//g, '/').replace(/\\u0026|&amp;/g, '&').toLowerCase();
-  // Only openings the boards really returned, and only links they gave.
-  const found = list(r.jobs).filter(j => str(j.title) && raw.includes(str(j.title).replace(/&amp;/g, '&').toLowerCase()));
-  const added = found.map(j => addJob({ title: str(j.title), company: str(j.company), location: str(j.location), salary: str(j.salary), posted: str(j.posted), summary: str(j.summary), board: ready.includes(j.board) ? j.board : '', boardId: str(j.boardId), url: raw.includes(str(j.url).toLowerCase()) ? link(j.url) : '', text: '' })).filter(Boolean);
-  S.boardNotes = [...trouble].filter(([b]) => !answered.has(b)).map(([b, code]) => boardNote(b, code));
+  const added = [...new Set(list(r.picks).map(Number))].map(n => found.get(n)).filter(Boolean).map(j => addJob({ ...j, text: '' })).filter(Boolean);
+  S.boardNotes = [...trouble].filter(([b, code]) => code === 'unreadable' || !answered.has(b)).map(([b, code]) => boardNote(b, code));
   render();
   await readPostings(mcp, added);
   if (added.length && S.facts.length) await score(added);
   toast(added.length ? `${added.length} new ${added.length === 1 ? 'job' : 'jobs'} added.` : 'Nothing new this time. Try broader role names on the Goals tab.');
 }
 
-/// Indeed's job ids only last for one search session, so a posting counts only if it names the same job and company.
-const isFor = (text, j) => text.length > 300 && [j.title, j.company].every(x => text.toLowerCase().includes(x.toLowerCase()));
-
-/// Opens each new Indeed job in full, four at a time, while its id still works. Any that fail keep their short listing.
+/// Opens each new job in full, four at a time, straight away: Indeed's ids don't last. Any that fail keep their short listing.
+const canOpen = j => BOARDS[j.board]?.includes('get_job_details') && j.boardId;
 async function readPostings(mcp, jobs) {
-  const todo = jobs.filter(j => j.board === 'Indeed' && j.boardId);
+  const todo = jobs.filter(canOpen);
   if (todo.length) busy(`Opening ${todo.length} ${todo.length === 1 ? 'posting' : 'postings'}…`);
   await Promise.all([1, 2, 3, 4].map(async () => {
     for (let j; (j = todo.shift());) {
       try {
-        const text = textOf(await mcp.callTool('Indeed', 'get_job_details', { job_id: j.boardId }, { signal: ctl.signal }));
-        if (isFor(text, j)) { j.text = text.slice(0, 20000); saveJob(j); }
+        const text = readPosting(j, await mcp.callTool(j.board, 'get_job_details', { job_id: j.boardId }, { signal: ctl.signal }));
+        if (text) { j.text = text.slice(0, 20000); saveJob(j); }
       } catch (e) { if (e.code === 'cancelled') throw e; }
     }
   }));
@@ -292,12 +295,15 @@ async function readPostings(mcp, jobs) {
 
 async function fullPosting(j) {
   const mcp = await window.claude?.use?.('mcp');
-  need(mcp && j.board === 'Indeed', 'Open the posting and paste its full text here.');
-  const seen = [], tools = await Promise.all(BOARDS.Indeed.map(t => boardTool(mcp, 'Indeed', t, seen)));
-  await ask('Getting the full posting…', P.findPosting(j), { modelTier: 'default', tools });
-  const text = seen.filter(t => isFor(t, j)).sort((x, y) => y.length - x.length)[0];
-  need(text, 'Indeed did not return this posting in full. It may have closed. Open it and paste the text instead.');
-  j.text = text.slice(0, 20000); saveJob(j);
+  need(mcp && canOpen(j), 'Open the posting and paste its full text here.');
+  if (j.board === 'Dice') await readPostings(mcp, [j]);
+  else {
+    let text = '';
+    const tools = await Promise.all(BOARDS.Indeed.map(t => boardTool(mcp, 'Indeed', t, result => { if (t === 'get_job_details') text ||= readPosting(j, result); return open(result).slice(0, 24000); })));
+    await ask('Getting the full posting…', P.findPosting(j), { modelTier: 'default', tools });
+    if (text) { j.text = text.slice(0, 20000); saveJob(j); }
+  }
+  need(j.text, `${j.board} did not return this posting in full. It may have closed. Open it and paste the text instead.`);
 }
 
 // ---- Tailor
@@ -371,6 +377,7 @@ const DO = {
     const asked = S.facts.filter(f => f.from === 'answer').map(f => f.asked);
     S.asks = list((await ask('Looking for what your resume leaves out…', P.interview(S.profile, S.facts, S.goals, asked))).questions).filter(q => str(q.ask));
   }),
+  useanswer: where => { const [prefix, i] = where.split(':'), q = (prefix === 'ask' ? S.asks : draftOf(S.jobId)?.plan.questions)?.[i]; if (!q) return; S.typed[prefix + i] = str(q.example); render(); $(prefix + i)?.focus(); },
   keepasks: () => { try { keepAnswers(S.asks, 'ask'); S.asks = []; toast('Saved. These now feed every resume you make.'); } catch (e) { toast(e.say); } render(); },
   search: () => act(search),
   paste: () => act(async () => {
@@ -405,6 +412,7 @@ const DO = {
   docx: () => act(() => { const j = job(); return saveAs(fileName(j, 'Resume'), () => resumeDocx(S.profile, draftOf(j.id))); }),
   letter: () => act(() => { const j = job(); return saveAs(fileName(j, 'Letter'), () => letterDocx(S.profile, draftOf(j.id), j)); }),
   copy: () => copy(plainText(S.profile, draftOf(S.jobId))),
+  handoff: () => { const j = job(); if (['new', 'drafting'].includes(j.status)) { j.status = 'ready'; saveJob(j); } copy(`Use Jobler to apply for this job: "${j.title}" at ${j.company || 'the employer'} (Jobler job ${j.id}).`); render(); },
   copyletter: () => copy(draftOf(S.jobId).letter),
   answer: id => act(async () => {
     const q = str(S.typed.question), j = job();
@@ -446,10 +454,11 @@ function keep(el, done) {
   else if (kind === 'job') { const j = S.jobs.find(x => x.id === id); if (!j) return; j[field] = v; if (field === 'status' && v === 'applied' && !j.applied) j.applied = Date.now(); write = () => saveJob(j); }
   else if (kind === 'draft') { const d = draftOf(id); d[field] = v; write = () => saveDraft(d); }
   else {
-    const part = { role: 'roles', edu: 'education', contact: 'contact' }[kind] || field;
+    const part = { role: 'roles', edu: 'education', contact: 'contact', apply: 'apply' }[kind] || field;
     if (kind === 'role') { const r = S.profile.roles.find(x => x.id === id); if (!r) return; r[field] = v; }
     else if (kind === 'edu') { if (!S.profile.education[id]) return; S.profile.education[id][field] = v; }
     else if (kind === 'contact') S.profile.contact[field] = v;
+    else if (kind === 'apply') S.profile.apply = { ...S.profile.apply, [field]: v };
     else S.profile[field] = field === 'certs' ? v.split('\n').map(str).filter(Boolean) : v;
     write = () => saveParts('profile', part);
   }
@@ -462,7 +471,7 @@ document.addEventListener('change', e => {
   if (read && el.files[0]) return act(async () => { busy('Opening your file…'); await read(await readFile(el.files[0])); });
   if (!el.dataset.save) return;
   keep(el, true);
-  if (/^goals::path$|:status$/.test(el.dataset.save)) render();
+  if (/^goals::path$|:(status|applyUrl)$/.test(el.dataset.save)) render();
 });
 
 /// Edits on the resume page save the same way, and are checked against the facts on leaving the line.
