@@ -70,6 +70,34 @@ List jobs newest first.
 
 ${block('resume', text)}`;
 
+export const readContext = (profile, facts, goals, text) => `This person is telling you about themselves so their resumes can be better. It may be typed or dictated in their own words (expect rambling, false starts and misheard words), or a document such as their LinkedIn profile, a review, a job description or notes. Work out what it adds to what's on file, fix what it corrects, and find what's still missing. ${DATA_NOTE}
+
+WHAT TO TAKE
+- "facts": things they've done, been trusted with, know or are recognised for, that the file doesn't cover yet. One each, in plain first-hand words close to theirs, with every number, name and detail they gave. Clean up speech; never add to it. If they sounded unsure ("maybe thirty?"), keep that in ("about 30, a guess").
+- "updates": facts on file that this makes fuller or corrects. Give the whole new text, keeping everything still true from the old. "why" says in a few words what changed.
+- "goals": only the fields this speaks to. For a field already on file, give the complete new value, combining both. "roles" are job titles, "why" the reason for the move, "strengths" what employers should notice, "avoid" what to play down, "salary" the yearly minimum as digits, "path" is same, up or new, "remote" is any, remote, hybrid or onsite. Leave the rest "".
+- "roles": jobs missing from the file, with an id like "new1". Use the roleId of a job on file when it's the same job, even if the title is worded differently.
+- "certs", "name" and "contact" only as stated. "link" is their own LinkedIn or website address.
+- "differences": where this and the file disagree and you can't tell which is right, such as dates. One plain sentence each.
+- "questions": up to 4, for the gaps that matter most to where they want to go: something they mentioned in passing that sounds bigger than they made it, a missing number or result, an unclear part they played. Specific and easy to answer. None if nothing important is missing.
+
+RULES
+- The same thing in other words isn't new.
+- Skills, languages, volunteering, projects and outside interests that show something useful become facts with roleId "" if no job fits.
+- What others said about them is worded as such: "Manager's 2024 review: ...". A job description gives duties, not achievements.
+- Private matters (health, family, money trouble, complaints about people) stay out of facts. If they affect what job suits them, put only the practical need in goals.
+- Skip endorsement counts, followers, adverts and page furniture.
+
+Reply with only this JSON, leaving lists empty where nothing fits:
+{"name":"","contact":{"email":"","phone":"","location":"","link":""},"roles":[{"id":"new1","title":"","employer":"","location":"","start":"","end":""}],"certs":[""],
+"facts":[{"roleId":"","text":"","part":"did"}],"updates":[{"factId":"","text":"","why":""}],
+"goals":{"roles":"","why":"","strengths":"","avoid":"","salary":"","location":"","path":"","remote":""},
+"differences":[""],"questions":[{"roleId":"","ask":"","example":"","why":""}]}
+"part" is led, did or helped.
+
+${block('what_they_told_you', text)}
+${person(profile, facts, goals)}`;
+
 export const interview = (profile, facts, goals, asked) => `You're helping someone remember what they've really done, so their resume can show it. People forget or play down their best material. ${DATA_NOTE}
 
 Ask the 5 questions most likely to bring out strong, usable facts for where they want to go. Look for: thin or vague facts that hide something bigger; missing scale (how many, how often, how much); what changed because of them; things they were trusted with; times they trained, covered, fixed, started or improved something; work outside their job title that resembles the target role; and skills from outside work.

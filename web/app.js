@@ -1,25 +1,27 @@
 /// Jobler's state and actions: what each button does. Screens are drawn in views.js, prompts in prompts.js.
 import * as P from './prompts.js';
 import { guard, fit } from './check.js';
-import { load, put, remove } from './store.js';
+import { load, put, patch, refresh, remove } from './store.js';
 import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
 import { draw } from './views.js';
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.3.0';
 const BOARDS = { Indeed: ['search_jobs', 'get_job_details'], ZipRecruiter: ['search_jobs'], Dice: ['search_jobs'] };
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
 
 export const S = {
-  tab: 'you', jobId: '', saved: false, stuck: false, busy: '', typed: {}, asks: [], boardNotes: [], version: VERSION,
-  profile: { name: '', contact: {}, roles: [], education: [], certs: [] },
+  tab: 'you', jobId: '', saved: false, stuck: false, busy: '', typed: {}, asks: [], boardNotes: [], differences: [], suggest: [], mic: 'off', version: VERSION,
+  profile: { name: '', contact: {}, roles: [], education: [], certs: [], extra: '' },
   goals: { path: 'same', roles: '', why: '', strengths: '', avoid: '', salary: '', location: '', remote: 'any' },
   facts: [], jobs: [], drafts: [],
 };
 export const job = () => S.jobs.find(j => j.id === S.jobId);
 export const draftOf = id => S.drafts.find(d => d.id === id);
 
-const render = () => { draw(S); };
+let redraw = false;
+/// Never redraws under someone typing on the resume page; it waits until they leave the line.
+function render() { redraw = !!document.activeElement?.dataset?.edit; if (!redraw) draw(S); }
 let toastTimer;
 function toast(text, stay = false) {
   $('toast-text').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer);
@@ -28,6 +30,10 @@ function toast(text, stay = false) {
 
 async function save(kind, value, id) {
   try { await put(kind, value, id); } catch { toast('That change could not be saved. Check your connection, then change it again.'); }
+}
+/// Saves only the named parts of the profile or goals, so another open copy's changes to the rest survive.
+async function saveParts(kind, ...parts) {
+  try { await patch(kind, Object.fromEntries(parts.map(k => [k, S[kind][k]])), S[kind]); } catch { toast('That change could not be saved. Check your connection, then change it again.', true); }
 }
 const saveFact = f => save('facts', f, f.id), saveJob = j => save('jobs', j, j.id), saveDraft = d => save('drafts', d, d.id);
 
@@ -66,7 +72,7 @@ async function act(fn) {
       // The last failure is kept in the person's own storage, so Claude can look up what went wrong.
       save('lasterror', { say, during: S.busy, code: str(e?.code), detail: str(e?.message).slice(0, 500), version: VERSION, when: new Date().toISOString() });
     }
-  } finally { busy(''); render(); }
+  } finally { busy(''); render(); catchUp(); }
 }
 
 const need = (ok, say) => { if (!ok) throw { say }; };
@@ -89,13 +95,72 @@ async function importText(text) {
     const was = before.find(x => x.id === f.roleId);
     f.roleId = roles.find(x => was && x.employer.toLowerCase() === was.employer.toLowerCase() && x.title.toLowerCase() === was.title.toLowerCase())?.id || '';
   }
-  S.profile = { name: str(r.name), contact: Object.fromEntries(['email', 'phone', 'location', 'link'].map(k => [k, str(r.contact?.[k])])), roles,
+  S.profile = { extra: S.profile.extra || '', name: str(r.name), contact: Object.fromEntries(['email', 'phone', 'location', 'link'].map(k => [k, str(r.contact?.[k])])), roles,
     education: list(r.education).map(e => ({ school: str(e.school), credential: str(e.credential), dates: str(e.dates) })), certs: list(r.certs).map(str).filter(Boolean) };
   const fresh = list(r.facts).filter(f => str(f.text)).map(f => ({ id: newId('f'), roleId: ids[f.roleId] || '', text: str(f.text), part: ['led', 'did', 'helped'].includes(f.part) ? f.part : 'did', from: 'resume' }));
   S.facts = [...fresh, ...kept];
   delete S.typed.paste;
   await save('profile', S.profile);
   await Promise.all([...S.facts.map(saveFact), ...old.map(f => remove('facts', f.id).catch(() => {}))]);
+}
+
+/// Reads anything else about them (what they typed or said, a LinkedIn PDF, a review) and adds only what's new.
+/// Blank goals are filled in; changes to anything already there are only suggested.
+async function workIn(text, from) {
+  need(text.trim().length > 12, from === 'document' ? 'There is not enough text in that file. If it is a scan, paste the text into the box instead.' : 'Type or say something first.');
+  const r = await ask('Sorting through what you told me…', P.readContext(S.profile, S.facts, S.goals, text.slice(0, 60000)));
+  const ids = Object.fromEntries(S.profile.roles.map(x => [x.id, x.id]));
+  const roles = list(r.roles).filter(x => str(x.title) || str(x.employer)).map(x => { const id = newId('r'); ids[x.id] = id; return { id, title: str(x.title), employer: str(x.employer), location: str(x.location), start: str(x.start), end: str(x.end) }; });
+  const year = v => Number(String(v).match(/(19|20)\d\d/)?.[0]) || 9999;
+  if (roles.length) S.profile.roles = [...S.profile.roles, ...roles].sort((a, b) => year(b.end) - year(a.end) || year(b.start) - year(a.start));
+  const has = new Set(S.profile.certs.map(c => c.toLowerCase())), certs = list(r.certs).map(str).filter(c => c && !has.has(c.toLowerCase()));
+  S.profile.certs.push(...certs);
+  if (!S.profile.name) S.profile.name = str(r.name);
+  for (const k of ['email', 'phone', 'location', 'link']) if (!S.profile.contact[k]) S.profile.contact[k] = str(r.contact?.[k]);
+  const facts = list(r.facts).filter(f => str(f.text));
+  for (const f of facts) addFact(ids[f.roleId] || '', str(f.text), from, ['led', 'did', 'helped'].includes(f.part) ? f.part : 'did');
+
+  const filled = [], suggest = [], choices = { path: ['same', 'up', 'new'], remote: ['any', 'remote', 'hybrid', 'onsite'] };
+  for (const k of Object.keys(S.goals)) {
+    const v = str(String(r.goals?.[k] ?? ''));
+    if (!v || v === S.goals[k] || (choices[k] && !choices[k].includes(v))) continue;
+    if (S.goals[k] || choices[k]) suggest.push({ kind: 'goal', id: k, text: v, why: '' });
+    else { S.goals[k] = v; filled.push(k); }
+  }
+  for (const u of list(r.updates)) if (str(u.text) && S.facts.some(f => f.id === u.factId && f.text !== str(u.text))) suggest.push({ kind: 'fact', id: u.factId, text: str(u.text), why: str(u.why) });
+  S.suggest = suggest; S.differences = list(r.differences).map(str).filter(Boolean);
+  S.asks = list(r.questions).filter(q => str(q.ask));
+  await saveParts('profile', 'roles', 'certs', 'name', 'contact');
+  if (filled.length) await saveParts('goals', ...filled);
+  const n = (c, one) => c ? [`${c} ${one}${c === 1 ? '' : 's'}`] : [], added = [...n(facts.length, 'fact'), ...n(roles.length, 'job'), ...n(certs.length, 'certificate'), ...n(filled.length, 'goal')];
+  toast(`${added.length ? `Added ${added.join(', ')}.` : 'Nothing new to add.'}${suggest.length ? ' Some corrections need your OK.' : ''}${S.asks.length ? ' There are a few questions for you, too.' : ''}`, true);
+}
+
+// ---- Dictation: Claude holds the microphone and hands over only the words
+
+let mic = null;
+async function setUpMic() {
+  mic = await window.claude?.use?.('dictation').catch(() => null);
+  if (!mic) return;
+  S.mic = 'idle';
+  mic.onFinal(({ text }) => {
+    const was = S.profile.extra || '', box = $('profile--extra');
+    S.profile.extra = was ? was + (/^\s/.test(text) || /\s$/.test(was) ? '' : ' ') + text : text.trimStart();
+    if (box) box.value = S.profile.extra;
+    later('profile::extra', () => saveParts('profile', 'extra'));
+  });
+  mic.onPartial(({ text }) => { const el = $('hearing'); if (el) el.textContent = text; });
+  mic.onState(({ state, reason }) => {
+    S.mic = state === 'idle' && reason === 'unavailable' ? 'off' : state;
+    if (state === 'idle' && ['rate_limited', 'upstream_error'].includes(reason)) toast('Dictation stopped. What you said so far is saved.');
+    render();
+  });
+  render();
+}
+function dictate() {
+  if (S.mic !== 'idle') return mic.stop().catch(() => {});
+  // Must run straight from the click, with nothing awaited first.
+  mic.start().catch(e => { if (e.code !== 'stopped' && e.code !== 'dismissed') toast(e.code === 'not_granted' ? 'The microphone is switched off for Jobler. You can turn it on in its Permissions menu in Claude, or type instead.' : 'Dictation did not start. You can type instead.', true); });
 }
 
 function addFact(roleId, text, from, part = 'did', asked = '') {
@@ -143,6 +208,9 @@ function textOf(r) {
   return text;
 }
 
+/// How each board did in this search. Connections are asked for one at a time, and a board only gets a note if it never answered.
+let answered = new Set(), trouble = new Map();
+
 async function boardTool(mcp, board, tool, seen) {
   let info = null;
   try { info = await mcp.describeTool(board, tool); } catch { /* not allowed yet: the first call asks, then the schema is readable */ }
@@ -152,12 +220,17 @@ async function boardTool(mcp, board, tool, seen) {
     description: `${board}: ${str(info?.description).slice(0, 700) || (tool === 'search_jobs' ? 'searches job openings' : 'gets one job posting in full')}. Returns the board's own results.${fits ? '' : ' If the arguments are wrong, the error lists the right ones.'}`,
     inputSchema: fits ? schema : { type: 'object', additionalProperties: true },
     async execute(input, { signal }) {
+      const call = () => mcp.callTool(board, tool, input, { signal });
       try {
-        const out = textOf(await mcp.callTool(board, tool, input, { signal }));
-        seen.push(out);
+        const out = textOf(await call().catch(async e => {
+          if (!e.retryable) throw e;
+          await new Promise(r => setTimeout(r, Math.min(e.retryAfterMs || 1500, 15000) + Math.random() * 500));
+          return call();
+        }));
+        seen.push(out); answered.add(board);
         return out.slice(0, 24000);
       } catch (e) {
-        if (e.code !== 'tool_error' && e.code !== 'bad_request') { S.boardNotes.push(boardNote(board, e.code)); throw new Error(`${board} is not available. Carry on without it.`); }
+        if (e.code !== 'tool_error' && e.code !== 'bad_request') { trouble.set(board, e.code); throw new Error(`${board} is not available. Carry on without it.`); }
         const d = await mcp.describeTool(board, tool).catch(() => null);
         throw new Error(`${str(e.message).slice(0, 500)} Arguments: ${JSON.stringify(d?.inputSchema ?? 'unknown').slice(0, 3000)}`);
       }
@@ -168,21 +241,24 @@ const boardNote = (b, code) => ({
   server_not_connected: `${b} isn't connected. Add it in Claude under Settings, Connectors.`,
   needs_reauth: `${b} needs you to sign in again, under Settings, Connectors.`,
   not_in_manifest: `${b} is switched off for Jobler.`, consent_required: `${b} is switched off for Jobler.`,
-}[code] || `${b} didn't answer this time.`);
+}[code] || `${b} couldn't be reached (${code || 'no reason given'}). If you haven't connected it, add it in Claude under Settings, Connectors.`);
 
 async function search() {
   need(str(S.goals.roles), 'Say what kind of role you want on the Goals tab first.');
   const mcp = await window.claude?.use?.('mcp');
   need(mcp, 'Job boards are only reachable when Jobler is open in Claude. You can still paste a posting.');
-  S.boardNotes = [];
-  const ready = [];
-  const { servers } = await mcp.listTools();
+  S.boardNotes = []; answered = new Set(); trouble = new Map();
+  busy('Checking your job boards…');
+  const allow = await window.claude.use('permissions').catch(() => null);
+  for (const { server } of (await mcp.listTools()).servers) if (BOARDS[server]) await allow?.request?.([`mcp:${server}`])?.catch?.(() => {});
+  const { servers } = await mcp.listTools(), ready = [];
   for (const b of Object.keys(BOARDS)) {
     const s = servers.find(x => x.server === b);
-    if (!s) S.boardNotes.push(boardNote(b, 'server_not_connected'));
-    else if (s.authStatus === 'needs_reauth') S.boardNotes.push(boardNote(b, 'needs_reauth'));
+    if (!s?.tools?.length) trouble.set(b, 'server_not_connected');
+    else if (s.authStatus === 'needs_reauth') trouble.set(b, 'needs_reauth');
     else ready.push(b);
   }
+  S.boardNotes = [...trouble].map(([b, code]) => boardNote(b, code));
   need(ready.length, 'No job boards are connected yet. In Claude, open Settings, then Connectors, and add Indeed, ZipRecruiter or Dice.');
   const seen = [], tools = await Promise.all(ready.map(b => boardTool(mcp, b, 'search_jobs', seen)));
   const r = await ask(`Searching ${ready.join(', ')}…`, P.searchJobs(S.goals), { modelTier: 'default', tools });
@@ -190,7 +266,7 @@ async function search() {
   // Only openings the boards really returned, and only links they gave.
   const found = list(r.jobs).filter(j => str(j.title) && raw.includes(str(j.title).replace(/&amp;/g, '&').toLowerCase()));
   const added = found.map(j => addJob({ title: str(j.title), company: str(j.company), location: str(j.location), salary: str(j.salary), posted: str(j.posted), summary: str(j.summary), board: ready.includes(j.board) ? j.board : '', boardId: str(j.boardId), url: raw.includes(str(j.url).toLowerCase()) ? link(j.url) : '', text: '' })).filter(Boolean);
-  S.boardNotes = [...new Set(S.boardNotes)];
+  S.boardNotes = [...trouble].filter(([b]) => !answered.has(b)).map(([b, code]) => boardNote(b, code));
   render();
   await readPostings(mcp, added);
   if (added.length && S.facts.length) await score(added);
@@ -267,6 +343,7 @@ function at(d, where) {
 }
 
 async function saveAs(filename, make) {
+  need(S.profile.name, 'Add your name first: You tab, under Your details.');
   const downloads = await window.claude?.use?.('downloads');
   need(downloads, 'Downloads work when Jobler is open in Claude. You can copy the text instead.');
   await downloads.save({ filename, data: await make() });
@@ -277,10 +354,16 @@ const fileName = (j, what) => `${S.profile.name || 'Resume'} - ${j.company || j.
 
 const DO = {
   import: () => act(() => importText(S.typed.paste || '')),
-  addrole: () => { S.profile.roles.unshift({ id: newId('r'), title: '', employer: '', location: '', start: '', end: '' }); save('profile', S.profile); render(); },
-  delrole: id => { S.profile.roles = S.profile.roles.filter(r => r.id !== id); save('profile', S.profile); for (const f of S.facts.filter(x => x.roleId === id)) { f.roleId = ''; saveFact(f); } render(); },
-  addedu: () => { S.profile.education.push({ school: '', credential: '', dates: '' }); save('profile', S.profile); render(); },
-  deledu: i => { S.profile.education.splice(i, 1); save('profile', S.profile); render(); },
+  context: () => act(async () => { if (S.mic === 'listening') await mic.stop(); await workIn(S.profile.extra || '', 'context'); }),
+  dictate,
+  take: i => { const x = S.suggest.splice(i, 1)[0]; if (x.kind === 'goal') { S.goals[x.id] = x.text; saveParts('goals', x.id); } else { const f = S.facts.find(y => y.id === x.id); if (f) { f.text = x.text; saveFact(f); } } render(); },
+  leave: i => { S.suggest.splice(i, 1); render(); },
+  scoreall: () => act(async () => { for (let i = 0; i < S.jobs.length; i += 12) await score(S.jobs.slice(i, i + 12)); }),
+  copylink: id => copy(S.jobs.find(j => j.id === id).url),
+  addrole: () => { S.profile.roles.unshift({ id: newId('r'), title: '', employer: '', location: '', start: '', end: '' }); saveParts('profile', 'roles'); render(); },
+  delrole: id => { S.profile.roles = S.profile.roles.filter(r => r.id !== id); saveParts('profile', 'roles'); for (const f of S.facts.filter(x => x.roleId === id)) { f.roleId = ''; saveFact(f); } render(); },
+  addedu: () => { S.profile.education.push({ school: '', credential: '', dates: '' }); saveParts('profile', 'education'); render(); },
+  deledu: i => { S.profile.education.splice(i, 1); saveParts('profile', 'education'); render(); },
   addfact: id => { const t = str(S.typed['new' + id]); if (!t) return toast('Type what you did first.'); addFact(id, t, 'you'); delete S.typed['new' + id]; render(); },
   delfact: id => { S.facts = S.facts.filter(f => f.id !== id); remove('facts', id).catch(() => toast('That could not be removed. Try again.')); render(); },
   interview: () => act(async () => {
@@ -344,39 +427,57 @@ document.addEventListener('click', e => {
 /// Boxes that hold a draft until a button uses them.
 document.addEventListener('input', e => { const k = e.target.dataset?.typed; if (k) S.typed[k] = e.target.value; });
 
-/// Fields that save as soon as they change: data-save="kind:id:field".
-document.addEventListener('change', async e => {
-  const el = e.target;
-  if (el.id === 'file' && el.files[0]) return act(async () => { busy('Opening your file…'); await importText(await readFile(el.files[0])); });
-  if (!el.dataset.save) return;
-  const [kind, id, field] = el.dataset.save.split(':'), v = el.value.trim();
-  if (kind === 'goals') { S.goals[field] = v; save('goals', S.goals); if (field === 'path') render(); }
-  else if (kind === 'fact') { const f = S.facts.find(x => x.id === id); f[field] = v; saveFact(f); }
-  else if (kind === 'job') { const j = S.jobs.find(x => x.id === id); j[field] = v; if (field === 'status' && v === 'applied' && !j.applied) j.applied = Date.now(); saveJob(j); render(); }
-  else if (kind === 'draft') { const d = draftOf(id); d[field] = v; saveDraft(d); }
+/// Typing is saved after a short pause, not on leaving the box: an update to Jobler or a closed tab must never lose it.
+const waiting = new Map();
+function later(key, fn) { clearTimeout(waiting.get(key)?.timer); waiting.set(key, { fn, timer: setTimeout(() => flush(key), 600) }); }
+function flush(key) {
+  for (const [k, w] of [...waiting]) if (!key || k === key) { clearTimeout(w.timer); waiting.delete(k); w.fn(); }
+  catchUp();
+}
+addEventListener('pagehide', () => flush());
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+
+/// Fields that save themselves: data-save="kind:id:field".
+function keep(el, done) {
+  const [kind, id, field] = el.dataset.save.split(':'), v = done ? el.value.trim() : el.value;
+  let write;
+  if (kind === 'goals') { S.goals[field] = v; write = () => saveParts('goals', field); }
+  else if (kind === 'fact') { const f = S.facts.find(x => x.id === id); if (!f) return; f[field] = v; write = () => saveFact(f); }
+  else if (kind === 'job') { const j = S.jobs.find(x => x.id === id); if (!j) return; j[field] = v; if (field === 'status' && v === 'applied' && !j.applied) j.applied = Date.now(); write = () => saveJob(j); }
+  else if (kind === 'draft') { const d = draftOf(id); d[field] = v; write = () => saveDraft(d); }
   else {
-    if (kind === 'role') S.profile.roles.find(r => r.id === id)[field] = v;
-    else if (kind === 'edu') S.profile.education[id][field] = v;
+    const part = { role: 'roles', edu: 'education', contact: 'contact' }[kind] || field;
+    if (kind === 'role') { const r = S.profile.roles.find(x => x.id === id); if (!r) return; r[field] = v; }
+    else if (kind === 'edu') { if (!S.profile.education[id]) return; S.profile.education[id][field] = v; }
     else if (kind === 'contact') S.profile.contact[field] = v;
-    else if (field === 'certs') S.profile.certs = v.split('\n').map(str).filter(Boolean);
-    else S.profile[field] = v;
-    save('profile', S.profile);
+    else S.profile[field] = field === 'certs' ? v.split('\n').map(str).filter(Boolean) : v;
+    write = () => saveParts('profile', part);
   }
+  later(el.dataset.save, write);
+  if (done) flush(el.dataset.save);
+}
+document.addEventListener('input', e => { if (e.target.dataset?.save) keep(e.target, false); });
+document.addEventListener('change', e => {
+  const el = e.target, read = { file: importText, doc: t => workIn(t, 'document') }[el.id];
+  if (read && el.files[0]) return act(async () => { busy('Opening your file…'); await read(await readFile(el.files[0])); });
+  if (!el.dataset.save) return;
+  keep(el, true);
+  if (/^goals::path$|:status$/.test(el.dataset.save)) render();
 });
 
-/// Edits on the resume page save while typing, and are checked against the facts on leaving the line.
-let edited = false, editTimer;
+/// Edits on the resume page save the same way, and are checked against the facts on leaving the line.
+let edited = false;
 document.addEventListener('input', e => {
   const where = e.target.dataset?.edit, d = where && draftOf(S.jobId);
   if (!d) return;
   at(d, where)?.set(e.target.innerText.trim());
-  edited = true; clearTimeout(editTimer); editTimer = setTimeout(() => saveDraft(d), 800);
+  edited = true; later('edit', () => saveDraft(d));
 });
 document.addEventListener('focusout', e => {
-  if (!edited || !e.target.dataset?.edit) return;
-  edited = false; clearTimeout(editTimer);
+  if (!e.target.dataset?.edit || !(edited || redraw)) return;
   const d = draftOf(S.jobId);
-  recheck(d, job()); saveDraft(d);
+  if (edited && d) { recheck(d, job()); later('edit', () => saveDraft(d)); }
+  edited = false; flush('edit');
   // Redrawing now would swallow the click if they left the text by pressing a button.
   if (!e.relatedTarget) setTimeout(render);
 });
@@ -391,18 +492,32 @@ function route() {
 }
 addEventListener('hashchange', route);
 
+function adopt(got) {
+  if (got.profile) S.profile = { ...S.profile, ...got.profile };
+  if (got.goals) S.goals = { ...S.goals, ...got.goals };
+  Object.assign(S, { facts: got.facts, jobs: got.jobs.sort((a, b) => b.found - a.found), drafts: got.drafts });
+}
+const flat = v => JSON.stringify(v, (_, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
+const byId = l => [...l].sort((a, b) => a.id < b.id ? -1 : 1);
+const all = x => flat([x.profile, x.goals, byId(x.facts), byId(x.jobs), byId(x.drafts)]);
+
+/// Something changed in storage: another open copy of Jobler, or this one's own save coming back.
+let missed = false;
+function onNews(got) {
+  if (S.busy || waiting.size || edited) { missed = true; return; }
+  const before = all(S);
+  adopt(got);
+  if (all(S) !== before) render();
+}
+function catchUp() { if (missed && !S.busy && !waiting.size) { missed = false; refresh(); } }
+
 async function start(kept = {}) {
-  Object.assign(S.typed, kept.typed); S.jobId = kept.jobId || S.jobId; S.asks = kept.asks || S.asks;
+  Object.assign(S.typed, kept.typed); S.jobId = kept.jobId || S.jobId; S.asks = kept.asks || S.asks; S.suggest = kept.suggest || S.suggest; S.differences = kept.differences || S.differences;
   S.stuck = false;
-  try {
-    const got = await load();
-    S.saved = got.saved;
-    if (got.profile) S.profile = { ...S.profile, ...got.profile };
-    if (got.goals) S.goals = { ...S.goals, ...got.goals };
-    Object.assign(S, { facts: got.facts, jobs: got.jobs.sort((a, b) => b.found - a.found), drafts: got.drafts });
-  } catch (e) { console.error(e); S.stuck = true; }
+  try { const got = await load(onNews); S.saved = got.saved; adopt(got); } catch (e) { console.error(e); S.stuck = true; }
   route();
 }
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ typed: S.typed, jobId: S.jobId, asks: S.asks }));
+hot?.snapshot?.(() => { flush(); return { typed: S.typed, jobId: S.jobId, asks: S.asks, suggest: S.suggest, differences: S.differences }; });
+setUpMic();
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});

@@ -19,7 +19,7 @@ Jobler is a Claude artifact: it runs inside Claude, so there's nothing to instal
 
 ## How to use it
 
-1. **You:** add your resume, then press **Ask me questions**. This matters most, because every resume is built from it.
+1. **You:** add your resume, then press **Ask me questions**. Under **Extra context**, type or dictate anything else about yourself, or add a file such as your LinkedIn profile saved as a PDF. This matters most, because every resume is built from it.
 2. **Goals:** say where you want to go.
 3. **Jobs:** press **Find jobs**, or paste a posting. To search, first add Indeed, ZipRecruiter or Dice in Claude under Settings, Connectors.
 4. **Tailor:** check the plan, answer what you can, then write, edit and download as Word files.

@@ -6,7 +6,8 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const opt = (value, now, label) => `<option value="${value}"${value === now ? ' selected' : ''}>${label}</option>`;
 const field = (label, save, value, more = '') => `<label>${label}<input data-save="${save}" id="${save.replaceAll(':', '-')}" value="${esc(value)}" ${more}></label>`;
 const btn = (label, act, id = '', cls = '') => `<button type="button" class="${cls}" data-do="${act}" data-id="${esc(id)}">${label}</button>`;
-const out = (url, label) => url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : '';
+// Plain links only: Claude's frame opens them itself, and blocks ones that ask for a new tab.
+const out = (url, label, id) => url ? `<a class="btn" href="${esc(url)}">${label}</a>${btn('Copy link', 'copylink', id, 'link')}` : '';
 const partPick = (attr, now) => `<select ${attr} aria-label="Your part in it">${opt('did', now, 'I did this')}${opt('led', now, 'I led this')}${opt('helped', now, 'I helped')}</select>`;
 
 const STATUS = { new: 'Not started', drafting: 'Drafting', ready: 'Ready to send', applied: 'Applied', heard: 'Heard back', offer: 'Offer', no: 'Turned down', closed: 'Closed' };
@@ -20,25 +21,42 @@ const factRow = f => `${f.asked ? `<small>${esc(f.asked)}</small>` : ''}<div cla
   ${partPick(`data-save="fact:${f.id}:part" id="part-${f.id}"`, f.part)}${btn('Remove', 'delfact', f.id, 'link')}</div>`;
 const newFact = (S, id) => `<div class="fact"><textarea class="short" aria-label="Add something you did" id="new-${id || 'none'}" data-typed="new${id}" placeholder="Add something you did, in your own words">${esc(S.typed['new' + id])}</textarea>${btn('Add', 'addfact', id)}</div>`;
 
+const GOAL = { path: 'The move', roles: 'Roles', why: 'Why this move', strengths: 'What employers should notice', avoid: 'Play down', salary: 'Lowest salary', location: 'Where', remote: 'Remote work' };
+const PLAIN = { same: 'The same kind of work', up: 'A step up', new: 'A different field', any: 'Open to anything', remote: 'Remote only', hybrid: 'Hybrid or remote', onsite: 'On site' };
+
+function context(S) {
+  const on = S.mic === 'listening', now = x => x.kind === 'goal' ? S.goals[x.id] : S.facts.find(f => f.id === x.id)?.text, plain = (x, v) => x.kind === 'goal' && ['path', 'remote'].includes(x.id) ? PLAIN[v] : v;
+  return `<section class="panel"><h3>Extra context</h3>
+    <p>Tell Jobler anything about you, your job or where you're heading. Ramble if you like: it sorts what you say into facts and goals, suggests corrections, and asks about gaps.</p>
+    <label>In your own words<textarea id="profile--extra" data-save="profile::extra" placeholder="What does a normal week look like? What do people come to you for? What would you do more of if you could?">${esc(S.profile.extra)}</textarea></label>
+    <p id="hearing" class="small" aria-live="polite"></p>
+    <div class="row">${btn('Work it in', 'context', '', 'main')}${S.mic === 'off' ? '<small>To speak instead of type, open Jobler in the main window of the Claude desktop app, or in Chrome.</small>' : btn(on ? 'Stop dictating' : S.mic === 'idle' ? 'Dictate' : 'One moment…', 'dictate')}</div>
+    <label>Or add a file about you<input type="file" id="doc" accept=".pdf,.docx,.txt,.md"></label>
+    <details><summary>Adding your LinkedIn</summary><p>Jobler can't open LinkedIn itself, because LinkedIn bans that. On your own profile there, choose <b>More</b> or <b>Resources</b>, then <b>Save to PDF</b>, and add that file here.</p></details>
+    ${S.suggest.length ? `<h3>Corrections for you to check</h3>${S.suggest.map((x, i) => `<div class="issue"><p><b>${x.kind === 'goal' ? `Goal, ${GOAL[x.id].toLowerCase()}` : 'Fact'}:</b> ${esc(plain(x, now(x)))}</p><blockquote>${esc(plain(x, x.text))}</blockquote>${x.why ? `<small>${esc(x.why)}</small>` : ''}<div class="row">${btn('Use this', 'take', i)}${btn('Keep mine', 'leave', i, 'link')}</div></div>`).join('')}` : ''}
+    ${S.differences.length ? `<p class="warn">These don't match what you have. Fix whichever is wrong:</p><ul>${S.differences.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>`;
+}
+
 function you(S) {
   const p = S.profile, has = p.roles.length || S.facts.length;
   const bring = `<label>Your resume, as a PDF, Word or text file<input type="file" id="file" accept=".pdf,.docx,.txt,.md"></label>
     <label>Or paste it<textarea id="paste" data-typed="paste" placeholder="Paste your resume, or just describe your jobs">${esc(S.typed.paste)}</textarea></label>
     <div>${btn('Read my resume', 'import', '', 'main')}</div>`;
   if (!has) return `<div class="intro"><h2>Start with the resume you have</h2><p>Jobler splits it into facts about what you've done. Every resume it writes for you is built from those facts, so nothing gets made up.</p></div>
-    <section class="panel">${bring}</section><div>${btn('Start without a resume', 'addrole', '', 'link')}</div>`;
+    <section class="panel">${bring}</section>${context(S)}<div>${btn('Start without a resume', 'addrole', '', 'link')}</div>`;
   const loose = S.facts.filter(f => !p.roles.some(r => r.id === f.roleId));
   return `<div class="intro"><h2>What you've done</h2><p>Fix anything that's wrong and add what's missing. Plain words are fine: the polishing happens when you tailor.</p></div>
-  <section class="panel"><h3>What did your resume leave out?</h3>
+  <section class="panel"><h3>${S.asks.length ? 'A few questions for you' : 'What did your resume leave out?'}</h3>
     ${S.asks.length ? `${questions(S, S.asks, 'ask')}<div class="row">${btn('Save my answers', 'keepasks', '', 'main')}<small>Skip any that don't apply.</small></div>`
     : `<p>Most people forget their best material. Answer a few questions about your jobs, and each answer strengthens every resume after it.</p><div>${btn('Ask me questions', 'interview', '', 'main')}</div>`}</section>
+  ${context(S)}
   <section class="col">${p.roles.map(r => `<div class="panel"><h3>${esc(r.title || 'New job')}${r.employer ? `, ${esc(r.employer)}` : ''}</h3>
     <div class="fields">${field('Job title', `role:${r.id}:title`, r.title)}${field('Employer', `role:${r.id}:employer`, r.employer)}${field('Location', `role:${r.id}:location`, r.location)}${field('From', `role:${r.id}:start`, r.start)}${field('To', `role:${r.id}:end`, r.end)}</div>
     ${S.facts.filter(f => f.roleId === r.id).map(factRow).join('')}${newFact(S, r.id)}
     <div>${btn('Remove this job', 'delrole', r.id, 'link')}</div></div>`).join('')}<div>${btn('Add a job', 'addrole')}</div></section>
   <section class="panel"><h3>Everything else you bring</h3><p>Skills, volunteering, side projects, languages, anything from outside work.</p>${loose.map(factRow).join('')}${newFact(S, '')}</section>
   <section class="panel"><h3>Your details</h3>
-    <div class="fields">${field('Name', 'profile::name', p.name, 'autocomplete="name"')}${['email', 'phone', 'location', 'link'].map(k => field({ email: 'Email', phone: 'Phone', location: 'Town or city', link: 'Website or profile' }[k], `contact::${k}`, p.contact?.[k])).join('')}</div>
+    <div class="fields">${field('Name', 'profile::name', p.name, 'autocomplete="name"')}${['email', 'phone', 'location', 'link'].map(k => field({ email: 'Email', phone: 'Phone', location: 'Town or city', link: 'LinkedIn or website' }[k], `contact::${k}`, p.contact?.[k])).join('')}</div>
     ${p.education.map((e, i) => `<div class="fields">${field('School', `edu:${i}:school`, e.school)}${field('Qualification', `edu:${i}:credential`, e.credential)}${field('Dates', `edu:${i}:dates`, e.dates)}</div><div>${btn('Remove', 'deledu', i, 'link')}</div>`).join('')}
     <div>${btn('Add education', 'addedu')}</div>
     <label>Certificates and licences, one per line<textarea class="short" id="certs" data-save="profile::certs">${esc(p.certs.join('\n'))}</textarea></label></section>
@@ -67,10 +85,10 @@ function jobs(S) {
   <div class="two even"><section class="panel"><h3>Search the job boards</h3><p>Uses your Goals, through your own Indeed, ZipRecruiter and Dice connections.</p><div>${btn('Find jobs', 'search', '', 'main')}</div>${S.boardNotes.map(n => `<p class="small warn">${esc(n)}</p>`).join('')}</section>
   <section class="panel"><h3>Add one you found</h3><p>From LinkedIn, a company site, anywhere.</p><label>Posting text<textarea id="posting" data-typed="posting">${esc(S.typed.posting)}</textarea></label>
     <label>Link, if you have it<input id="postingurl" data-typed="postingurl" value="${esc(S.typed.postingurl)}" placeholder="https://"></label><div>${btn('Add this job', 'paste')}</div></section></div>
-  <section>${sorted.map(j => `<article class="job">${scoreBox(j.score)}<div><h3>${esc(j.title)}</h3><p>${esc([j.company, j.location, j.salary || 'pay not stated', j.posted].filter(Boolean).join(' · '))}</p>
+  ${sorted.length > 1 ? `<div class="row">${btn('Score them all again', 'scoreall')}<small>Do this after changing your facts or goals.</small></div>` : ''}<section>${sorted.map(j => `<article class="job">${scoreBox(j.score)}<div><h3>${esc(j.title)}</h3><p>${esc([j.company, j.location, j.salary || 'pay not stated', j.posted].filter(Boolean).join(' · '))}</p>
     ${j.score ? `${j.score.blocker ? `<p class="warn">Likely blocker: ${esc(j.score.blocker)}</p>` : ''}<p>${esc(j.score.why)}</p><p class="small"><b>Your best card:</b> ${esc(j.score.strongest)}</p><p class="small"><b>Biggest gap:</b> ${esc(j.score.gap)}</p>${j.score.short ? '<p class="small">Scored from the short listing only.</p>' : ''}` : `<p>${esc(j.summary)}</p>`}
-    ${j.pay ? `<p><b>Estimated pay:</b> ${esc([j.pay.low, j.pay.typical, j.pay.high].filter(Boolean).join(' / ') || 'nothing reliable found')}. ${esc(j.pay.note)} ${j.pay.sources.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || 'Source')}</a>`).join(', ')}</p>` : ''}
-    <div class="row">${btn(S.drafts.some(d => d.id === j.id) ? 'Open application' : 'Tailor my resume', 'open', j.id, 'main')}${out(j.url, 'View posting')}${btn(j.score ? 'Score again' : 'Score', 'score', j.id, 'link')}${j.pay ? '' : btn('Look up pay', 'pay', j.id, 'link')}${btn('Remove', 'deljob', j.id, 'link')}</div></div></article>`).join('') || '<p>No jobs yet. Search the boards or paste a posting to get your first score.</p>'}</section>`;
+    ${j.pay ? `<p><b>Estimated pay:</b> ${esc([j.pay.low, j.pay.typical, j.pay.high].filter(Boolean).join(' / ') || 'nothing reliable found')}. ${esc(j.pay.note)} ${j.pay.sources.map(s => `<a href="${esc(s.url)}">${esc(s.title || 'Source')}</a>`).join(', ')}</p>` : ''}
+    <div class="row">${btn(S.drafts.some(d => d.id === j.id) ? 'Open application' : 'Tailor my resume', 'open', j.id, 'main')}${out(j.url, 'View posting', j.id)}${btn(j.score ? 'Score again' : 'Score', 'score', j.id, 'link')}${j.pay ? '' : btn('Look up pay', 'pay', j.id, 'link')}${btn('Remove', 'deljob', j.id, 'link')}</div></div></article>`).join('') || '<p>No jobs yet. Search the boards or paste a posting to get your first score.</p>'}</section>`;
 }
 
 const STRENGTH = { direct: ['good', 'You have this'], carries: ['', 'Carries over'], gap: ['warn', 'Gap'] };
@@ -95,7 +113,7 @@ function tailor(S) {
   if (!j) return `<div class="intro"><h2>Pick a job to tailor for</h2><p>Each application gets its own resume and letter, built around what that employer needs.</p></div>
     <section>${S.jobs.map(x => `<article class="job">${scoreBox(x.score)}<div><h3>${esc(x.title)}</h3><p>${esc(x.company)}</p><div>${btn('Tailor for this', 'open', x.id)}</div></div></article>`).join('') || '<p>Add a job on the <a href="#jobs">Jobs tab</a> first.</p>'}</section>`;
   const d = S.drafts.find(x => x.id === j.id), plan = d?.plan;
-  const head = `<div class="intro"><h2>${esc(j.title)}</h2><p>${esc([j.company, j.location, j.salary].filter(Boolean).join(' · '))}</p><div class="row">${out(j.url, 'View posting')}<label class="row" style="display:flex">Status <select id="status" style="width:auto" data-save="job:${j.id}:status">${Object.entries(STATUS).map(([k, v]) => opt(k, j.status, v)).join('')}</select></label></div></div>`;
+  const head = `<div class="intro"><h2>${esc(j.title)}</h2><p>${esc([j.company, j.location, j.salary].filter(Boolean).join(' · '))}</p><div class="row">${out(j.url, 'View posting', j.id)}<label class="row" style="display:flex">Status <select id="status" style="width:auto" data-save="job:${j.id}:status">${Object.entries(STATUS).map(([k, v]) => opt(k, j.status, v)).join('')}</select></label></div></div>`;
   if (!j.text) return `${head}<section class="panel"><h3>Add the full posting</h3><p>The listing only has a summary. Tailoring needs the whole thing.</p>${j.board === 'Indeed' ? `<div>${btn('Get it from Indeed', 'full', j.id, 'main')}</div>` : ''}<label>Posting text<textarea id="text-${j.id}" data-typed="text${j.id}">${esc(S.typed['text' + j.id])}</textarea></label><div>${btn('Use this text', 'usetext', j.id)}</div></section>`;
   if (!plan) return `${head}<section class="panel"><h3>First, a plan</h3><p>Claude reads the posting for what they're really hiring for, then goes through everything you've done to find what speaks to it. You'll see the match before anything is written.</p><div>${btn('Plan my application', 'plan', j.id, 'main')}</div></section>`;
   const cover = d.written ? coverage(plan.terms, d) : null, issues = d.review?.issues || [];
@@ -121,7 +139,7 @@ function applied(S) {
   const mine = S.jobs.filter(j => j.status !== 'new');
   return `<div class="intro"><h2>Your applications</h2><p>Keep the status up to date and you'll see which kinds of job answer you.</p></div>
   <section>${mine.map(j => `<article class="job">${scoreBox(j.score)}<div><h3>${esc(j.title)}</h3><p>${esc(j.company)}${j.applied ? ` · applied ${new Date(j.applied).toLocaleDateString()}` : ''}</p>
-    <div class="row"><select aria-label="Status" style="width:auto" id="st-${j.id}" data-save="job:${j.id}:status">${Object.entries(STATUS).map(([k, v]) => opt(k, j.status, v)).join('')}</select>${btn('Open', 'open', j.id)}${out(j.url, 'Go to posting')}</div></div></article>`).join('') || '<p>Nothing here yet. Jobs move here once you write a resume for them.</p>'}</section>`;
+    <div class="row"><select aria-label="Status" style="width:auto" id="st-${j.id}" data-save="job:${j.id}:status">${Object.entries(STATUS).map(([k, v]) => opt(k, j.status, v)).join('')}</select>${btn('Open', 'open', j.id)}${out(j.url, 'Go to posting', j.id)}</div></div></article>`).join('') || '<p>Nothing here yet. Jobs move here once you write a resume for them.</p>'}</section>`;
 }
 
 const VIEWS = { you, goals, jobs, tailor, applied };
@@ -130,7 +148,10 @@ export function draw(S) {
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === `#${S.tab}`);
   const main = document.getElementById('main');
   if (S.stuck) { main.innerHTML = `<div class="intro"><h2>Your saved work didn't load</h2><p>Nothing is lost. Jobler stopped here so it can't save over what you have.</p><div>${btn('Try again', 'retry', '', 'main')}</div></div>`; return; }
-  const open = [...main.querySelectorAll('details')].map(d => d.open);
+  const open = [...main.querySelectorAll('details')].map(d => d.open), was = document.activeElement, spot = was?.id && main.contains(was) ? [was.id, was.selectionStart, was.selectionEnd] : null;
   main.innerHTML = VIEWS[S.tab](S) + `<footer class="small">${S.saved ? 'Your resume and jobs are saved privately to your Claude account.' : 'Not signed in to Claude: nothing here is being saved.'} Jobler ${S.version}</footer>`;
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
+  // Put the cursor back where it was.
+  const el = spot && document.getElementById(spot[0]);
+  if (el) { el.focus({ preventScroll: true }); if (spot[1] != null) try { el.setSelectionRange(spot[1], spot[2]); } catch { /* not a text box */ } }
 }
