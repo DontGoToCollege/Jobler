@@ -5,7 +5,7 @@ import { load, put, remove } from './store.js';
 import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
 import { draw } from './views.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 const BOARDS = { Indeed: ['search_jobs', 'get_job_details'], ZipRecruiter: ['search_jobs'], Dice: ['search_jobs'] };
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
@@ -21,7 +21,10 @@ export const draftOf = id => S.drafts.find(d => d.id === id);
 
 const render = () => { draw(S); };
 let toastTimer;
-function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 7000); }
+function toast(text, stay = false) {
+  $('toast-text').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer);
+  if (!stay) toastTimer = setTimeout(() => { $('toast').hidden = true; }, 7000);
+}
 
 async function save(kind, value, id) {
   try { await put(kind, value, id); } catch { toast('That change could not be saved. Check your connection, then change it again.'); }
@@ -55,9 +58,14 @@ function busy(label) { S.busy = label; $('busy-text').textContent = label; $('bu
 async function act(fn) {
   if (S.busy) return toast('One thing at a time: wait for this to finish, or press Stop.');
   ctl = new AbortController();
-  busy('Working…');
+  busy('Working…'); $('toast').hidden = true;
   try { await fn(); } catch (e) {
-    if (e?.code !== 'cancelled') { console.error(e); toast(e?.say || SAY[e?.code] || (e instanceof Error && !e.code ? e.message : 'That did not work. Try again.')); }
+    if (e?.code !== 'cancelled') {
+      const say = e?.say || SAY[e?.code] || (e instanceof Error && !e.code ? e.message : 'That did not work. Try again.');
+      console.error(e); toast(say, true);
+      // The last failure is kept in the person's own storage, so Claude can look up what went wrong.
+      save('lasterror', { say, during: S.busy, code: str(e?.code), detail: str(e?.message).slice(0, 500), version: VERSION, when: new Date().toISOString() });
+    }
   } finally { busy(''); render(); }
 }
 
@@ -328,6 +336,7 @@ const copy = t => navigator.clipboard.writeText(t).then(() => toast('Copied.'), 
 
 document.addEventListener('click', e => {
   if (e.target.id === 'stop') return ctl?.abort();
+  if (e.target.id === 'toast-close') { $('toast').hidden = true; return; }
   const b = e.target.closest('[data-do]');
   if (b) DO[b.dataset.do]?.(b.dataset.id);
 });
