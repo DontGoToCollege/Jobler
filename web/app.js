@@ -7,7 +7,7 @@ import { takeFile, checkMap, fillDocx, shapeOf, same } from './layout.js';
 import { draw } from './views.js';
 import { BOARDS, open, readResults, readPosting } from './boards.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
 
@@ -444,6 +444,7 @@ const DO = {
     saveJob(j);
   }),
   deljob: id => { S.jobs = S.jobs.filter(j => j.id !== id); S.drafts = S.drafts.filter(d => d.id !== id); for (const k of ['jobs', 'drafts']) remove(k, id).catch(() => {}); render(); },
+  // With no id it goes back to the list.
   open: id => { S.jobId = id; if (location.hash === '#tailor') render(); else location.hash = 'tailor'; },
   full: id => act(() => fullPosting(S.jobs.find(j => j.id === id))),
   usetext: id => { const j = S.jobs.find(x => x.id === id), t = str(S.typed['text' + id]); if (t.length < 200) return toast('Paste the whole posting.'); j.text = t.slice(0, 20000); delete S.typed['text' + id]; saveJob(j); render(); },
