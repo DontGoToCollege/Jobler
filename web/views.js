@@ -1,5 +1,5 @@
 /// Draws each tab from the state in app.js. Every value goes through esc(): postings and Claude's answers are text, never markup.
-import { coverage } from './check.js';
+import { coverage, KINDS } from './check.js';
 import { contactLine, dates, eduLine, shownRoles } from './files.js';
 import { shapeOf, outdated, showDocx } from './layout.js';
 import { makeResume } from './app.js';
@@ -102,6 +102,8 @@ function goals(S) {
     ${area('Anything to play down or leave out?', 'avoid', 'Work you never want to do again')}</section>
   <section class="panel">${field('Lowest salary you would take, per year', 'goals::salary', g.salary, 'inputmode="numeric" placeholder="55000"')}${field('Where?', 'goals::location', g.location, 'placeholder="Town or city"')}
     <label>Remote work<select id="goals-remote" data-save="goals::remote">${opt('any', g.remote, 'Open to anything')}${opt('remote', g.remote, 'Remote only')}${opt('hybrid', g.remote, 'Hybrid or remote')}${opt('onsite', g.remote, 'On site')}</select></label>
+    <fieldset><legend>What kinds of job do you want?</legend>${Object.entries(KINDS).map(([k, label]) => `<label class="tick"><input type="checkbox" id="kind-${k}" data-save="goals:${k}:types"${g.types?.includes(k) ? ' checked' : ''}>${label}</label>`).join('')}</fieldset>
+    <small>Searches leave out the kinds you don't tick. Tick none to see them all. A posting that doesn't say what kind it is still shows.</small>
     <p class="small">Changes save as you go.</p></section></div>`;
 }
 

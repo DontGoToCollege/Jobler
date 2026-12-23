@@ -138,7 +138,7 @@ Reply with only this JSON: {"title":"","company":"","location":"","remote":"","s
 
 ${block('posting', text)}`;
 
-export const searchJobs = goals => `Find current job openings for someone with these goals, using the job board tools. Call each board at least once. If they named several kinds of role, spread your searches over them. Include reasonable synonyms for the job titles, a few words per search. ${DATA_NOTE}
+export const searchJobs = goals => `Find current job openings for someone with these goals, using the job board tools. Call each board at least once. If they named several kinds of role, spread your searches over them. Include reasonable synonyms for the job titles, a few words per search.${goals.types?.length ? ` They only want these kinds of job: ${goals.types.join(', ')}. Use each board's own filter for that, with one search per kind where it takes only one, and don't pick a job that says it is any other kind.` : ''} ${DATA_NOTE}
 
 ${block('goals', { roles: goals.roles, path: goals.path, location: goals.location, remote: goals.remote, minimumSalary: goals.salary })}
 
@@ -159,9 +159,10 @@ Rate each part from 0 (poor) to 4 (excellent), or null when the posting doesn't 
 - "pay": the stated pay against their minimum, which is per year. Turn hourly pay into yearly at 2,080 hours for full-time work; part-time or gig pay isn't a full salary. null if no pay is stated.
 - "place": location and remote setup against what they want.
 Be candid. A generous rating wastes their evening. A hard requirement they can't meet (a licence, a clearance, a degree with no "or equivalent") makes "needs" 0 or 1 and goes in "blocker", which is otherwise "".
+"kinds" is every way the posting says someone could be hired: "full-time", "part-time", "contract" (also contract-to-hire, freelance, 1099, or a set number of months), "temporary" (also seasonal, per diem) or "internship". A full-time contract is only "contract". Leave it empty when the posting doesn't say. Don't let the kind of job change the ratings or the blocker.
 
 Reply with only this JSON:
-{"scores":[{"id":"","needs":0,"level":0,"goals":0,"pay":null,"place":0,"blocker":"","why":"","strongest":"","gap":""}]}
+{"scores":[{"id":"","needs":0,"level":0,"goals":0,"pay":null,"place":0,"blocker":"","kinds":[],"why":"","strongest":"","gap":""}]}
 "why" is one or two plain sentences to the person. "strongest" is their best selling point for this job; "gap" is the biggest thing missing.
 
 ${person(profile, facts, goals)}

@@ -28,7 +28,7 @@ To have Claude fill in applications, also install the plugin in Claude Code:
 ## How to use it
 
 1. **You:** add your resume, as a Word file if you want to keep its format, then press **Ask me questions**. Under **Extra context**, type or dictate anything else about yourself, or add a file such as your LinkedIn profile saved as a PDF. This matters most, because every resume is built from it.
-2. **Goals:** say where you want to go.
+2. **Goals:** say where you want to go, and tick the kinds of job you want (full-time, contract and so on).
 3. **Jobs:** press **Find jobs**, or paste a posting. To search, first add Indeed, ZipRecruiter or Dice in Claude under Settings, Connectors.
 4. **Tailor:** check the plan, answer what you can, then write the resume, the letter or both, edit, press **See the finished page**, and download as Word files.
 5. **Apply:** press **Copy the request** and paste it into a new Claude chat. You handle passwords, new accounts and CAPTCHAs, and approve each application before it's sent.

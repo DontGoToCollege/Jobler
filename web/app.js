@@ -1,20 +1,20 @@
 /// Jobler's state and actions: what each button does. Screens are drawn in views.js, prompts in prompts.js.
 import * as P from './prompts.js';
-import { guard, fit } from './check.js';
+import { guard, fit, KINDS, wrongKind } from './check.js';
 import { load, put, patch, refresh, remove } from './store.js';
 import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
 import { takeFile, checkMap, fillDocx, shapeOf, same } from './layout.js';
 import { draw, todo } from './views.js';
 import { BOARDS, open, readResults, readPosting } from './boards.js';
 
-export const VERSION = '0.5.2';
+export const VERSION = '0.6.0';
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
 
 export const S = {
   tab: 'you', jobId: '', saved: false, stuck: false, busy: '', typed: {}, asks: [], boardNotes: [], differences: [], suggest: [], mic: 'off', version: VERSION,
   profile: { name: '', contact: {}, roles: [], education: [], certs: [], extra: '', apply: {} },
-  goals: { path: 'same', roles: '', why: '', strengths: '', avoid: '', salary: '', location: '', remote: 'any' },
+  goals: { path: 'same', roles: '', why: '', strengths: '', avoid: '', salary: '', location: '', remote: 'any', types: [] },
   facts: [], jobs: [], drafts: [], files: [],
 };
 export const job = () => S.jobs.find(j => j.id === S.jobId);
@@ -145,7 +145,7 @@ async function workIn(text, from) {
   for (const f of facts) addFact(ids[f.roleId] || '', str(f.text), from, ['led', 'did', 'helped'].includes(f.part) ? f.part : 'did');
 
   const filled = [], suggest = [], choices = { path: ['same', 'up', 'new'], remote: ['any', 'remote', 'hybrid', 'onsite'] };
-  for (const k of Object.keys(S.goals)) {
+  for (const k of Object.keys(S.goals).filter(x => x !== 'types')) {
     const v = str(String(r.goals?.[k] ?? ''));
     if (!v || v === S.goals[k] || (choices[k] && !choices[k].includes(v))) continue;
     if (S.goals[k] || choices[k]) suggest.push({ kind: 'goal', id: k, text: v, why: '' });
@@ -228,7 +228,9 @@ async function score(jobs) {
   for (const s of list(r.scores)) {
     const j = jobs.find(x => x.id === s.id);
     if (!j) continue;
-    j.score = { total: fit(s), blocker: str(s.blocker), why: str(s.why), strongest: str(s.strongest), gap: str(s.gap), short: !j.text };
+    const kinds = list(s.kinds).filter(k => KINDS[k]), wrong = wrongKind(kinds, S.goals.types);
+    const blocker = [wrong && `${kinds.join(' or ')}, not a kind of job you ticked on Goals`, str(s.blocker)].filter(Boolean).join('; ');
+    j.score = { total: fit({ ...s, blocker }), blocker, kinds, why: str(s.why), strongest: str(s.strongest), gap: str(s.gap), short: !j.text };
     saveJob(j);
   }
 }
@@ -300,7 +302,11 @@ async function search() {
   render();
   await readPostings(mcp, added);
   if (added.length && S.facts.length) await score(added);
-  toast(added.length ? `${added.length} new ${added.length === 1 ? 'job' : 'jobs'} added.` : 'Nothing new this time. Try broader role names on the Goals tab.');
+  // The full posting can show a kind the board's own filter missed.
+  const wrong = added.filter(j => wrongKind(j.score?.kinds, S.goals.types)), kept = added.length - wrong.length;
+  S.jobs = S.jobs.filter(j => !wrong.includes(j));
+  for (const j of wrong) remove('jobs', j.id).catch(() => {});
+  toast(added.length ? `${kept} new ${kept === 1 ? 'job' : 'jobs'} added.${wrong.length ? ` ${wrong.length} left out: not a kind of job you want.` : ''}` : 'Nothing new this time. Try broader role names on the Goals tab.');
 }
 
 /// Opens each new job in full, four at a time, straight away: Indeed's ids don't last. Any that fail keep their short listing.
@@ -500,7 +506,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 function keep(el, done) {
   const [kind, id, field] = el.dataset.save.split(':'), v = done ? el.value.trim() : el.value;
   let write;
-  if (kind === 'goals') { S.goals[field] = v; write = () => saveParts('goals', field); }
+  if (kind === 'goals') { S.goals[field] = el.type === 'checkbox' ? [...list(S.goals[field]).filter(x => x !== id), ...(el.checked ? [id] : [])] : v; write = () => saveParts('goals', field); }
   else if (kind === 'fact') { const f = S.facts.find(x => x.id === id); if (!f) return; f[field] = v; write = () => saveFact(f); }
   else if (kind === 'job') { const j = S.jobs.find(x => x.id === id); if (!j) return; j[field] = v; if (field === 'status' && v === 'applied' && !j.applied) j.applied = Date.now(); write = () => saveJob(j); }
   else if (kind === 'draft') { const d = draftOf(id); d[field] = v; write = () => saveDraft(d); }

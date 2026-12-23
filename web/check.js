@@ -63,6 +63,11 @@ export function fit(s) {
   return s.blocker ? Math.min(total, 35) : total;
 }
 
+/// The kinds of job someone can ask for, as saved in goals.types. None ticked means any.
+export const KINDS = { 'full-time': 'Full-time', 'part-time': 'Part-time', contract: 'Contract', temporary: 'Temporary', internship: 'Internship' };
+/// True only when a posting says what kind it is and none of them is wanted: one that doesn't say is never ruled out.
+export const wrongKind = (kinds, wanted) => !!wanted?.length && !!kinds?.length && !kinds.some(k => wanted.includes(k));
+
 /// Run by publish.ps1.
 export function selftest() {
   const is = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, wanted ${JSON.stringify(b)}`); };
@@ -82,5 +87,6 @@ export function selftest() {
   is(fit({ needs: 4, level: 4, goals: 4, pay: null, place: 4 }), 100, 'unknown pay is ignored');
   is(fit({ needs: 4, level: 4, goals: 4, pay: 4, place: 4, blocker: 'licence' }), 35, 'a blocker caps the score');
   is(fit({}), null, 'nothing to go on');
+  is([wrongKind(['contract'], ['full-time']), wrongKind(['full-time', 'part-time'], ['full-time']), wrongKind([], ['full-time']), wrongKind(['contract'], []), wrongKind(['contract'], undefined)], [true, false, false, false, false], 'kind of job');
   return 'selftest ok';
 }

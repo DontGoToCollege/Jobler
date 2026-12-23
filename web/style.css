@@ -24,6 +24,10 @@ main{padding-block:32px 120px;display:grid;gap:28px;outline:0}
 .fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
 label{display:grid;gap:4px;font-size:14px;font-weight:500}
 input,select,textarea{font:16px/1.45 Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;width:100%;min-height:44px}
+fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0 20px}
+legend{font-size:14px;font-weight:500;padding:0}
+.tick{display:flex;align-items:center;gap:8px;min-height:44px;font-size:16px;cursor:pointer}
+.tick input{width:20px;height:20px;min-height:0;padding:0;accent-color:var(--hot)}
 textarea{resize:vertical;min-height:88px;field-sizing:content}
 textarea.short{min-height:48px}
 button,.btn{font:500 16px Inter,system-ui,sans-serif;min-height:44px;padding:9px 18px;border-radius:8px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
