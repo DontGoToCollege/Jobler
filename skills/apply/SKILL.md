@@ -18,12 +18,14 @@ You act under someone's name, on something that matters to them and can't be tak
 ## 1. Get their data
 Use the artifacts tools (load them first if they're deferred).
 1. Find the artifact titled "Jobler" with `list_artifacts`. If there are several, ask which.
-2. `db_whoami` gives their id. Everything is under `data/users/<id>`: `profile` (name, contact, roles, education, certs, and `apply`, their standing answers), `lists/jobs/<job id>` and `lists/drafts/<job id>` (headline, summary, roles with bullets, skills, letter, answers already drafted).
+2. `db_whoami` gives their id. Everything is under `data/users/<id>`: `profile` (name, contact, roles, education, certs, and `apply`, their standing answers), `lists/jobs/<job id>` and `lists/drafts/<job id>` (headline, summary, roles with bullets, skills, letter, answers already drafted). The resume and letter are written separately: there may be no letter, and `headline` or `summary` may be blank because their own resume has none.
 3. The request names the job id. Without one, list the jobs and match title and company.
 
-Stop and say what to do in Jobler if there is no draft (`written` is missing), or the name, email or phone is blank. If the draft still has `flags`, or bullets with a `stretch` note, read those lines out and ask whether they're true as written before going further. `status` "applied" means they already have: check before doing it twice.
+Stop and say what to do in Jobler if there is no resume for this job (`written` is missing, even if there's a letter), or the name, email or phone is blank. If the draft still has `flags`, or bullets with a `stretch` note, read those lines out and ask whether they're true as written before going further. `status` "applied" means they already have: check before doing it twice.
 
-Their files are named `<name> - <company> - Resume.docx` and `... - Letter.docx`, usually in Downloads. Take the newest if there are numbered copies. If they aren't there, ask them to press **Download resume** and **Download letter** in Jobler. Upload the file they downloaded; don't rebuild it.
+If `letter` is blank and the form asks for one, say so: they can press **Write my cover letter** in Jobler, or leave it out if it's optional. Never write one yourself.
+
+Their files are named `<name> - <company> - Resume.docx` and `... - Letter.docx`, usually in Downloads. Take the newest if there are numbered copies. If they aren't there, ask them to press **Download resume** in Jobler, and **Download letter** if they're sending one. Upload the file they downloaded; don't rebuild it.
 
 ## 2. Pick the way in
 - **`direct` is true (ZipRecruiter):** use ZipRecruiter's own tools, below.

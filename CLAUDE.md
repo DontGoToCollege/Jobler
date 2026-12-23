@@ -11,7 +11,9 @@ Finds jobs that fit you, and rewrites your real experience for each one, using y
 - **Applying is the `jobler` plugin** (`skills/apply`, this repo is its own marketplace). The person handles passwords, new accounts and CAPTCHAs, and approves each submit after seeing every answer. Never on Indeed (its terms, A.3, ban automating Indeed Apply) or LinkedIn. ZipRecruiter jobs with `direct` go through its own tools.
 
 ## What must not break
-- Job titles, employers and dates come from the profile, never from Claude's draft (`shownRoles` in `web/files.js`).
+- Job titles, employers and dates come from the profile, never from Claude's draft (`shownRoles` in `web/files.js`, `putRole` in `web/layout.js`).
+- The resume and the letter are written, redone and reviewed separately (`d.written` and `d.review`, `d.letter` and `d.letterReview`). Neither may touch the other's text or edits, and either can be missing.
+- The owner's format: `web/layout.js` keeps their Word file in `lists/files/resume` and swaps new text into its own paragraphs. Claude only says which line is what (`mapLayout`), and `checkMap` drops anything that isn't really there. Sections their file lacks (theirs has no headline or summary) are left out. Their name and contact details sit in Word's page header.
 - `guard()` in `web/check.js` flags numbers, credentials, ownership and lines the facts don't back. A question's text is never evidence, only the answer.
 - Results are read in code (`web/boards.js`); Claude only picks numbers from the list, so it can't invent a job or miscopy a link.
 - Seen live 2026-12-22: Indeed's results have no description, its `JOBSEARCH_n` ids only last for that session and links change every time, so open postings straight after searching and use one only if title and company match. Dice's ids look permanent and give full postings. ZipRecruiter has no way to get a full posting. The same job can be on several boards (`sameJob`).

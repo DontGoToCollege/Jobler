@@ -53,6 +53,8 @@ ul{margin:0;padding-left:20px}
 .paper .flag{background:#ffe6d1}
 .paper .note{display:block;font:13px/1.4 Inter,sans-serif;color:#5a5a5a}
 .paper .note.bad{color:#a33c00}
+.page{overflow-x:auto;background:#fff;color:#000;color-scheme:light;border:1px solid var(--line);box-shadow:0 10px 30px #10223a22}
+.page>p{padding:20px}
 .issue{display:grid;gap:8px;padding-block:14px;border-top:1px solid var(--line)}
 blockquote{margin:0;padding:10px 14px;background:var(--bg);border-radius:8px;white-space:pre-wrap}
 #busy,#toast{position:fixed;left:50%;translate:-50% 0;bottom:max(20px,env(safe-area-inset-bottom));z-index:9;display:flex;gap:16px;align-items:center;width:max-content;max-width:calc(100vw - 32px);padding:12px 18px;border-radius:12px;background:#10223a;color:#fff;box-shadow:0 8px 30px #0006}

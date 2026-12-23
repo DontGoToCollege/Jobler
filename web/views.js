@@ -1,6 +1,8 @@
 /// Draws each tab from the state in app.js. Every value goes through esc(): postings and Claude's answers are text, never markup.
 import { coverage } from './check.js';
 import { contactLine, dates, eduLine, shownRoles } from './files.js';
+import { shapeOf, outdated, showDocx } from './layout.js';
+import { makeResume } from './app.js';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const opt = (value, now, label) => `<option value="${value}"${value === now ? ' selected' : ''}>${label}</option>`;
@@ -25,8 +27,10 @@ const newFact = (S, id) => `<div class="fact"><textarea class="short" aria-label
 const GOAL = { path: 'The move', roles: 'Roles', why: 'Why this move', strengths: 'What employers should notice', avoid: 'Play down', salary: 'Lowest salary', location: 'Where', remote: 'Remote work' };
 const PLAIN = { same: 'The same kind of work', up: 'A step up', new: 'A different field', any: 'Open to anything', remote: 'Remote only', hybrid: 'Hybrid or remote', onsite: 'On site' };
 
+const DETAIL = { name: 'Your name', email: 'Email', phone: 'Phone', link: 'Link', title: 'Job title', employer: 'Employer', location: 'Place', start: 'Start date', end: 'End date' };
+
 function context(S) {
-  const on = S.mic === 'listening', now = x => x.kind === 'goal' ? S.goals[x.id] : S.facts.find(f => f.id === x.id)?.text, plain = (x, v) => x.kind === 'goal' && ['path', 'remote'].includes(x.id) ? PLAIN[v] : v;
+  const on = S.mic === 'listening', now = x => x.kind === 'goal' ? S.goals[x.id] : x.kind === 'detail' ? (x.id ? S.profile.roles.find(r => r.id === x.id) : { ...S.profile.contact, name: S.profile.name })?.[x.field] : S.facts.find(f => f.id === x.id)?.text, plain = (x, v) => x.kind === 'goal' && ['path', 'remote'].includes(x.id) ? PLAIN[v] : v;
   return `<section class="panel"><h3>Extra context</h3>
     <p>Tell Jobler anything about you, your job or where you're heading. Ramble if you like: it sorts what you say into facts and goals, suggests corrections, and asks about gaps.</p>
     <label>In your own words<textarea id="profile--extra" data-save="profile::extra" placeholder="What does a normal week look like? What do people come to you for? What would you do more of if you could?">${esc(S.profile.extra)}</textarea></label>
@@ -34,7 +38,7 @@ function context(S) {
     <div class="row">${btn('Work it in', 'context', '', 'main')}${S.mic === 'off' ? '<small>To speak instead of type, open Jobler in the main window of the Claude desktop app, or in Chrome.</small>' : btn(on ? 'Stop dictating' : S.mic === 'idle' ? 'Dictate' : 'One moment…', 'dictate')}</div>
     <label>Or add a file about you<input type="file" id="doc" accept=".pdf,.docx,.txt,.md"></label>
     <details><summary>Adding your LinkedIn</summary><p>Jobler can't open LinkedIn itself, because LinkedIn bans that. On your own profile there, choose <b>More</b> or <b>Resources</b>, then <b>Save to PDF</b>, and add that file here.</p></details>
-    ${S.suggest.length ? `<h3>Corrections for you to check</h3>${S.suggest.map((x, i) => `<div class="issue"><p><b>${x.kind === 'goal' ? `Goal, ${GOAL[x.id].toLowerCase()}` : 'Fact'}:</b> ${esc(plain(x, now(x)))}</p><blockquote>${esc(plain(x, x.text))}</blockquote>${x.why ? `<small>${esc(x.why)}</small>` : ''}<div class="row">${btn('Use this', 'take', i)}${btn('Keep mine', 'leave', i, 'link')}</div></div>`).join('')}` : ''}
+    ${S.suggest.length ? `<h3>Corrections for you to check</h3>${S.suggest.map((x, i) => `<div class="issue"><p><b>${x.kind === 'goal' ? `Goal, ${GOAL[x.id].toLowerCase()}` : x.kind === 'detail' ? DETAIL[x.field] : 'Fact'}:</b> ${esc(plain(x, now(x)))}</p><blockquote>${esc(plain(x, x.text))}</blockquote>${x.why ? `<small>${esc(x.why)}</small>` : ''}<div class="row">${btn('Use this', 'take', i)}${btn('Keep mine', 'leave', i, 'link')}</div></div>`).join('')}` : ''}
     ${S.differences.length ? `<p class="warn">These don't match what you have. Fix whichever is wrong:</p><ul>${S.differences.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>`;
 }
 
@@ -50,6 +54,7 @@ function you(S) {
   <section class="panel"><h3>${S.asks.length ? 'A few questions for you' : 'What did your resume leave out?'}</h3>
     ${S.asks.length ? `${questions(S, S.asks, 'ask')}<div class="row">${btn('Save my answers', 'keepasks', '', 'main')}<small>Skip any that don't apply.</small></div>`
     : `<p>Most people forget their best material. Answer a few questions about your jobs, and each answer strengthens every resume after it.</p><div>${btn('Ask me questions', 'interview', '', 'main')}</div>`}</section>
+  ${format(S)}
   ${context(S)}
   <section class="col">${p.roles.map(r => `<div class="panel"><h3>${esc(r.title || 'New job')}${r.employer ? `, ${esc(r.employer)}` : ''}</h3>
     <div class="fields">${field('Job title', `role:${r.id}:title`, r.title)}${field('Employer', `role:${r.id}:employer`, r.employer)}${field('Location', `role:${r.id}:location`, r.location)}${field('From', `role:${r.id}:start`, r.start)}${field('To', `role:${r.id}:end`, r.end)}</div>
@@ -63,6 +68,14 @@ function you(S) {
     <label>Certificates and licences, one per line<textarea class="short" id="certs" data-save="profile::certs">${esc(p.certs.join('\n'))}</textarea></label></section>
   ${applying(S)}
   <details><summary>Replace my resume with a newer one</summary><section class="panel"><p>This replaces your details, jobs and the facts from your old resume. Your answers and anything you added stay.</p>${bring}</section></details>`;
+}
+
+function format(S) {
+  const file = S.files[0], old = outdated(file, S.profile), pick = label => `<label>${label}<input type="file" id="format" accept=".docx"></label>`;
+  if (!file) return `<section class="panel"><h3>Keep your resume's format</h3><p>Add your resume as a Word file, and every resume Jobler writes comes out looking like it: your fonts, headings, spacing and bullets, with new wording. Nothing else on this page changes.</p>${pick('Your resume, as a Word (.docx) file')}<small>Without one, resumes use Jobler's own plain layout.</small></section>`;
+  return `<section class="panel"><h3>Your resume's format</h3><p>Resumes come out in the format of <b>${esc(file.name)}</b>.</p>
+    ${old.length ? `<p class="warn">You've changed or removed something this file still shows: ${esc(old.join('; '))}. Change it in the Word file too, then add the file again.</p>` : ''}
+    <details><summary>Use a different file</summary>${pick('Another Word (.docx) file')}<div>${btn("Go back to Jobler's own layout", 'dropformat', '', 'link')}</div></details></section>`;
 }
 
 const APPLY = { authorized: ['Are you allowed to work in the country you are applying in?', 'Yes, US citizen'], sponsor: ['Do you need visa sponsorship, now or later?', 'No'], start: ['When could you start?', 'Two weeks after an offer'], pay: ['What pay should forms say you expect?', '$65,000, or "negotiable"'], address: ['Street address and ZIP code, for forms that insist', ''], relocate: ['Would you relocate?', 'No'], travel: ['How much would you travel?', 'Up to 10%'], references: ['What should it say about references?', 'Available on request'] };
@@ -107,15 +120,15 @@ const STRENGTH = { direct: ['good', 'You have this'], carries: ['', 'Carries ove
 
 const stretch = s => s ? `<span class="note bad">Only keep this if it's true as written: ${esc(s)}</span>` : '';
 
-function paper(S, d) {
-  const p = S.profile, flags = w => (d.flags || []).filter(f => f.where === w);
-  const edit = (w, text, tag = 'span') => `<${tag} class="${flags(w).length ? 'flag' : ''}" contenteditable="plaintext-only" role="textbox" aria-label="Edit this text" data-edit="${w}">${esc(text)}</${tag}>${flags(w).map(f => `<span class="note bad">${esc(f.problem)}</span>`).join('')}${stretch(d.stretches?.[w])}`;
-  return `<article class="paper" aria-label="Your tailored resume"><div><h3>${esc(p.name || 'Your name')}</h3>${edit('headline', d.headline, 'div')}<div>${esc(contactLine(p))}</div></div>
-    <div>${edit('summary', d.summary, 'div')}</div><h4>Experience</h4>
+const editor = d => (w, text, tag = 'span') => { const flags = (d.flags || []).filter(f => f.where === w); return `<${tag} class="${flags.length ? 'flag' : ''}" contenteditable="plaintext-only" role="textbox" aria-label="Edit this text" data-edit="${w}">${esc(text)}</${tag}>${flags.map(f => `<span class="note bad">${esc(f.problem)}</span>`).join('')}${stretch(d.stretches?.[w])}`; };
+
+function resumePaper(S, d) {
+  const p = S.profile, shape = shapeOf(S.files[0]), edit = editor(d), flags = w => (d.flags || []).filter(f => f.where === w);
+  return `<article class="paper" aria-label="Your tailored resume"><div><h3>${esc(p.name || 'Your name')}</h3>${shape && !shape.headline ? '' : edit('headline', d.headline, 'div')}<div>${esc(contactLine(p))}</div></div>
+    ${shape && !shape.summary ? '' : `<div>${edit('summary', d.summary, 'div')}</div>`}<h4>Experience</h4>
     ${shownRoles(p, d).map(r => `<div><div class="held"><span><b>${esc(r.title)}</b>, ${esc(r.employer)}</span><span>${esc(dates(r))}</span></div><ul>${r.bullets.map((b, i) => { const w = `role:${r.id}:${i}`; return `<li>${edit(w, b.text)}${stretch(b.stretch)}${b.move ? `<span class="note">${esc(b.move)}</span>` : ''}${btn('Remove line', 'delbullet', w, 'link note')}</li>`; }).join('')}</ul></div>`).join('')}
-    <h4>Skills</h4><div>${(d.skills || []).map((s, i) => `<span class="${flags(`skill:${i}`).length ? 'flag' : ''}">${esc(s.name)}</span> <button type="button" class="link note" style="display:inline;min-height:0;padding:0 6px 0 0" data-do="delskill" data-id="${i}" aria-label="Remove ${esc(s.name)}">remove</button>`).join(' ')}</div>
-    ${p.education.length ? `<h4>Education</h4>${p.education.map(e => `<div>${esc(eduLine(e))}</div>`).join('')}` : ''}${p.certs.length ? `<h4>Certificates</h4><div>${esc(p.certs.join(', '))}</div>` : ''}</article>
-  <article class="paper" aria-label="Your cover letter"><h3>Cover letter</h3>${edit('letter', d.letter, 'div')}</article>`;
+    <h4>Skills</h4><div>${(d.skills || []).map((s, i) => `${s.group && s.group !== d.skills[i - 1]?.group ? `${i ? '<br>' : ''}<b>${esc(s.group)}:</b> ` : ''}<span class="${flags(`skill:${i}`).length ? 'flag' : ''}">${esc(s.name)}</span> <button type="button" class="link note" style="display:inline;min-height:0;padding:0 6px 0 0" data-do="delskill" data-id="${i}" aria-label="Remove ${esc(s.name)}">remove</button>`).join(' ')}</div>
+    ${p.education.length ? `<h4>Education</h4>${p.education.map(e => `<div>${esc(eduLine(e))}</div>`).join('')}` : ''}${p.certs.length ? `<h4>Certificates</h4><div>${esc(p.certs.join(', '))}</div>` : ''}</article>`;
 }
 
 const SPOT = w => ({ headline: 'Headline', summary: 'Summary', letter: 'Cover letter' }[w] || 'Bullet');
@@ -130,20 +143,27 @@ function tailor(S) {
   const head = `<div class="intro"><h2>${esc(j.title)}</h2><p>${esc([j.company, j.location, j.salary].filter(Boolean).join(' · '))}</p><div class="row">${out(j.url, 'View posting', j.id)}<label class="row" style="display:flex">Status <select id="status" style="width:auto" data-save="job:${j.id}:status">${Object.entries(STATUS).map(([k, v]) => opt(k, j.status, v)).join('')}</select></label></div></div>`;
   if (!j.text) return `${head}<section class="panel"><h3>Add the full posting</h3><p>The listing only has a summary. Tailoring needs the whole thing.</p>${['Indeed', 'Dice'].includes(j.board) ? `<div>${btn(`Get it from ${j.board}`, 'full', j.id, 'main')}</div>` : ''}<label>Posting text<textarea id="text-${j.id}" data-typed="text${j.id}">${esc(S.typed['text' + j.id])}</textarea></label><div>${btn('Use this text', 'usetext', j.id)}</div></section>`;
   if (!plan) return `${head}<section class="panel"><h3>First, a plan</h3><p>Claude reads the posting for what they're really hiring for, then goes through everything you've done to find what speaks to it. You'll see the match before anything is written.</p><div>${btn('Plan my application', 'plan', j.id, 'main')}</div></section>`;
-  const cover = d.written ? coverage(plan.terms, d) : null, issues = d.review?.issues || [];
+  const voice = `<label>How bold should the wording be?<select id="voice" data-save="draft:${j.id}:voice">${opt('close', d.voice, 'Close to my own words')}${opt('confident', d.voice, 'Confident')}${opt('bold', d.voice, 'The strongest honest version')}</select></label>`;
   const left = `<div class="col"><section class="panel"><h3>Your angle</h3><p>${esc(plan.angle)}</p><p class="small"><b>What they're hiring for:</b> ${esc(plan.hiringFor)}</p>${plan.leaveOut ? `<p class="small"><b>Play down:</b> ${esc(plan.leaveOut)}</p>` : ''}</section>
     ${plan.questions.length ? `<section class="panel"><h3>Could any of these be true?</h3><p>These could close a gap. Skip the ones that aren't you.</p>${questions(S, plan.questions, 'gap')}<div>${btn('Save and update the plan', 'keepgaps', j.id)}</div></section>` : ''}
     <section><h3>What they want, and what you have</h3>${plan.needs.map(n => `<div class="need"><span><b>${esc(n.need)}</b>${n.must ? '' : ' <small>nice to have</small>'}</span><span class="small ${STRENGTH[n.strength][0]}">${STRENGTH[n.strength][1]}${n.bridge ? `: ${esc(n.bridge)}` : ''}</span></div>`).join('')}</section>
-    <section class="panel"><label>How bold should the wording be?<select id="voice" data-save="draft:${j.id}:voice">${opt('close', d.voice, 'Close to my own words')}${opt('confident', d.voice, 'Confident')}${opt('bold', d.voice, 'The strongest honest version')}</select></label>
-      <div class="row">${btn(d.written ? 'Write it again' : 'Write my resume and letter', 'write', j.id, 'main')}${btn('Redo the plan', 'plan', j.id, 'link')}</div>${d.written ? '<small>Writing again replaces your edits.</small>' : ''}</section></div>`;
-  if (!d.written) return `${head}<div class="two even">${left}<section class="panel"><h3>Nothing written yet</h3><p>Check the angle and answer any questions you can. The better the facts, the better the resume.</p></section></div>`;
-  const right = `<div class="col"><div class="row">${btn('Download resume', 'docx', '', 'main')}${btn('Download letter', 'letter')}${btn('Copy resume', 'copy', '', 'link')}${btn('Copy letter', 'copyletter', '', 'link')}</div>
-    <small>Click any text to edit it. The notes under each line are for you and don't go in the file.</small>${paper(S, d)}</div>`;
-  const check = `<section class="panel"><h3>${issues.length ? 'Worth fixing before you send it' : 'Second opinion'}</h3>${d.review ? `<p><b>Ten-second impression:</b> ${esc(d.review.impression)}</p>` : ''}
-    ${issues.map((x, i) => `<div class="issue"><p><b>${SPOT(x.where)}:</b> ${esc(x.problem)}</p><blockquote>${esc(x.fix)}</blockquote><div class="row">${btn('Use this', 'fix', i)}${btn('Keep mine', 'skip', i, 'link')}</div></div>`).join('')}
-    <div>${btn(d.review ? 'Check it again' : 'Check it', 'review', j.id, issues.length ? 'link' : '')}</div>
-    ${d.flags?.length ? `<p class="warn">${d.flags.length} ${d.flags.length === 1 ? 'line needs' : 'lines need'} your eye. They're marked on the page.</p>` : '<p class="good">Every line cites your facts, and the numbers match them.</p>'}
-    <p class="small"><b>Their words you use:</b> ${esc(cover.used.join(', ') || 'none')}</p>${cover.missing.length ? `<p class="small"><b>Not used:</b> ${esc(cover.missing.join(', '))}. Add one only if it's true of you.</p>` : ''}</section>`;
+    <div>${btn('Redo the plan', 'plan', j.id, 'link')}</div></div>`;
+  if (!d.written && !d.letter) return `${head}<div class="two even">${left}<section class="panel"><h3>Nothing written yet</h3><p>Check the angle and answer any questions you can. The better the facts, the better the resume.</p>${voice}
+    <div class="row">${btn('Write my resume', 'write', j.id, 'main')}${btn('Write my cover letter', 'writeletter', j.id)}</div><small>They're written separately, so you can redo one and keep the other.</small></section></div>`;
+  const shape = shapeOf(S.files[0]), shown = x => !(shape && ['headline', 'summary'].includes(x.where) && !shape[x.where]), page = S.view === 'page';
+  const resume = `<section class="col"><h3>Resume</h3>${d.written ? `<div class="row">${btn('Download resume', 'docx', '', 'main')}${btn(page ? 'Back to editing' : 'See the finished page', 'view', page ? 'edit' : 'page')}${btn('Copy', 'copy', '', 'link')}${btn('Write it again', 'write', j.id, 'link')}</div>
+    <small>${page ? 'This is the file you download, drawn by Jobler. Word may break lines and line up dates a little differently.' : `Click any text to edit it. The notes under each line are for you and don't go in the file. Writing it again replaces your edits here, and leaves the letter alone.${shape ? '' : ' To get it in the format of your own resume, add the Word file on the <a href="#you">You tab</a>.'}`}</small>${page ? '<div id="page" class="page" aria-label="The finished resume"><p>Drawing the page…</p></div>' : resumePaper(S, d)}`
+    : `<section class="panel"><p>Not written yet.</p><div>${btn('Write my resume', 'write', j.id, 'main')}</div></section>`}</section>`;
+  const letter = `<section class="col"><h3>Cover letter</h3>${d.letter ? `<div class="row">${btn('Download letter', 'letter')}${btn('Copy', 'copyletter', '', 'link')}${btn('Write it again', 'writeletter', j.id, 'link')}</div><small>Writing it again replaces your edits here, and leaves the resume alone.</small><article class="paper" aria-label="Your cover letter">${editor(d)('letter', d.letter, 'div')}</article>`
+    : `<section class="panel"><p>Not written yet. Not every job asks for one.</p><div>${btn('Write my cover letter', 'writeletter', j.id)}</div></section>`}</section>`;
+  const right = `<div class="col" style="gap:40px">${resume}${letter}</div>`;
+  const cover = coverage(plan.terms, d), flagged = (d.flags || []).filter(shown);
+  const opinion = (part, r) => `${r ? `<p><b>Ten-second impression${part === 'letter' ? ' of the letter' : ''}:</b> ${esc(r.impression)}</p>` : ''}
+    ${(r?.issues || []).map((x, i) => shown(x) ? `<div class="issue"><p><b>${SPOT(x.where)}:</b> ${esc(x.problem)}</p><blockquote>${esc(x.fix)}</blockquote><div class="row">${btn('Use this', 'fix', `${part}:${i}`)}${btn('Keep mine', 'skip', `${part}:${i}`, 'link')}</div></div>` : '').join('')}
+    <div>${btn(`Check the ${part}${r ? ' again' : ''}`, 'review', part, r ? 'link' : '')}</div>`;
+  const check = `<section class="panel"><h3>${[d.review, d.letterReview].some(r => r?.issues.some(shown)) ? 'Worth fixing before you send it' : 'Second opinion'}</h3>${d.written ? opinion('resume', d.review) : ''}${d.letter ? opinion('letter', d.letterReview) : ''}
+    ${flagged.length ? `<p class="warn">${flagged.length} ${flagged.length === 1 ? 'line needs' : 'lines need'} your eye. They're marked on the page.</p>` : `<p class="good">${d.written ? 'Every line cites your facts, and the numbers match them.' : 'The numbers in it match your facts.'}</p>`}
+    ${d.written ? `<p class="small"><b>Their words you use:</b> ${esc(cover.used.join(', ') || 'none')}</p>${cover.missing.length ? `<p class="small"><b>Not used:</b> ${esc(cover.missing.join(', '))}. Add one only if it's true of you.</p>` : ''}` : ''}</section>`;
   const form = `<section class="panel"><h3>Questions on their form</h3><label>Paste a question<textarea class="short" id="question" data-typed="question" placeholder="Why do you want to work here?">${esc(S.typed.question)}</textarea></label><div>${btn('Draft an answer', 'answer', j.id)}</div>
     ${(d.answers || []).map((x, i) => `<div class="issue"><p><b>${esc(x.q)}</b></p><blockquote>${esc(x.a)}</blockquote><div>${btn('Copy', 'copyanswer', i, 'link')}</div></div>`).join('')}</section>`;
   const hosted = /(^|\.)(indeed|linkedin)\.com$/.test(hostOf(j.applyUrl));
@@ -151,9 +171,9 @@ function tailor(S) {
     ${j.direct ? '<p>This one can go straight through ZipRecruiter, with no form to fill in.</p>' : `<label>The employer's own application page<input id="applyurl" data-save="job:${j.id}:applyUrl" value="${esc(j.applyUrl)}" placeholder="https://"></label>
     <small>${j.board === 'Indeed' ? 'On the Indeed posting, press "Apply on company site" and paste the address it opens. ' : 'Open the posting, press Apply, and paste the address it opens. '}If you leave it blank, Claude looks for the job on the employer's site.</small>`}
     ${hosted ? '<p class="warn">Claude can\'t fill in forms on Indeed or LinkedIn, because both ban it. Apply there yourself with the files and answers here, or find the job on the employer\'s own site.</p>' : ''}
-    <ol><li>Download your resume and letter.</li><li>Copy the request and paste it into a new chat in the Claude desktop app, with the Jobler plugin installed.</li><li>Claude fills in the form and shows you every answer. Nothing is sent until you say yes.</li></ol>
+    <ol><li>${d.written ? `Download your resume${d.letter ? ' and letter' : '. Write a letter too if they ask for one'}.` : 'Write your resume first, then download it with the letter.'}</li><li>Copy the request and paste it into a new chat in the Claude desktop app, with the Jobler plugin installed.</li><li>Claude fills in the form and shows you every answer. Nothing is sent until you say yes.</li></ol>
     <div>${btn('Copy the request', 'handoff', j.id, 'main')}</div></section>`;
-  return `${head}<div class="two"><div class="col">${check}${send}${form}<details><summary>The plan behind this</summary>${left}</details></div>${right}</div>`;
+  return `${head}<div class="two"><div class="col">${check}${send}${form}<section class="panel">${voice}<small>Used the next time you write either one.</small></section><details><summary>The plan behind this</summary>${left}</details></div>${right}</div>`;
 }
 
 function applied(S) {
@@ -165,6 +185,19 @@ function applied(S) {
 
 const VIEWS = { you, goals, jobs, tailor, applied };
 
+/// Shows the very file they'd download, so what they see is what they send.
+async function drawPage(S, box) {
+  try {
+    const blob = await makeResume(S.drafts.find(d => d.id === S.jobId)), sheet = document.createElement('div');
+    await showDocx(blob, sheet.attachShadow({ mode: 'open' }));
+    if (!box.isConnected) return;
+    box.replaceChildren(sheet);
+    // Shrunk to fit, so a whole line shows without scrolling sideways.
+    const wide = Math.max(...[...sheet.shadowRoot.querySelectorAll('section')].map(x => x.offsetWidth));
+    if (wide > box.clientWidth) sheet.style.zoom = box.clientWidth / wide;
+  } catch (e) { console.error(e); if (box.isConnected) box.innerHTML = '<p class="warn">The page could not be drawn here. Download it to see it in Word.</p>'; }
+}
+
 export function draw(S) {
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === `#${S.tab}`);
   const main = document.getElementById('main');
@@ -172,6 +205,8 @@ export function draw(S) {
   const open = [...main.querySelectorAll('details')].map(d => d.open), was = document.activeElement, spot = was?.id && main.contains(was) ? [was.id, was.selectionStart, was.selectionEnd] : null;
   main.innerHTML = VIEWS[S.tab](S) + `<footer class="small">${S.saved ? 'Your resume and jobs are saved privately to your Claude account.' : 'Not signed in to Claude: nothing here is being saved.'} Jobler ${S.version}</footer>`;
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
+  const page = document.getElementById('page');
+  if (page) drawPage(S, page);
   // Put the cursor back where it was.
   const el = spot && document.getElementById(spot[0]);
   if (el) { el.focus({ preventScroll: true }); if (spot[1] != null) try { el.setSelectionRange(spot[1], spot[2]); } catch { /* not a text box */ } }

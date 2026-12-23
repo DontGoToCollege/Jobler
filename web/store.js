@@ -1,14 +1,14 @@
 /// Saves one person's data in the artifact's private per-person storage, which nobody else can read, the artifact's owner included.
 /// Jobler is often open twice (a chat pane and a tab), so it listens for changes and saves single fields, never a stale whole.
 
-const LISTS = ['facts', 'jobs', 'drafts'];
+const LISTS = ['facts', 'jobs', 'drafts', 'files'];
 let db = null, base = '', stops = [], unsaved = 0, news = null, latest = null, tell = () => {};
 const queue = new Map();
 
-/// Resolves {saved, profile, goals, pending, facts, jobs, drafts}, then calls onNews with the same shape whenever another copy changes something.
+/// Resolves {saved, profile, goals, pending, facts, jobs, drafts, files}, then calls onNews with the same shape whenever another copy changes something.
 /// Throws if storage exists but can't be read, so nothing gets overwritten.
 export async function load(onNews) {
-  const empty = { saved: false, profile: null, goals: null, pending: null, facts: [], jobs: [], drafts: [] };
+  const empty = { saved: false, profile: null, goals: null, pending: null, facts: [], jobs: [], drafts: [], files: [] };
   const claude = window.claude;
   if (!claude?.use) return empty;
   const [store, user] = await Promise.all([claude.use('db'), claude.use('user')]);

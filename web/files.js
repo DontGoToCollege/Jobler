@@ -1,11 +1,11 @@
-/// Reads resume files (PDF, Word, text) and writes Word files: one column, real text, no tables, so screening software can read them.
+/// Reads resume files (PDF, Word, text) and writes Word files in Jobler's own layout: one column, real text, no tables, so screening software can read them.
+import { docxText } from './layout.js';
 
 const CDN = {
   pdf: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-  mammoth: 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js',
   docx: 'https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js',
 };
-const script = src => new Promise((ok, no) => {
+export const script = src => new Promise((ok, no) => {
   if (document.querySelector(`script[src="${src}"]`)?.dataset.ready) return ok();
   const s = document.createElement('script');
   s.src = src; s.onload = () => { s.dataset.ready = 1; ok(); }; s.onerror = () => no(new Error('A needed file could not load. Check your connection.'));
@@ -25,10 +25,7 @@ export async function readFile(file) {
     }
     return pages.join('\n');
   }
-  if (name.endsWith('.docx')) {
-    await script(CDN.mammoth);
-    return (await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
-  }
+  if (name.endsWith('.docx')) return docxText(await file.arrayBuffer());
   if (/\.(txt|md)$/.test(name)) return file.text();
   throw new Error('Use a PDF, Word (.docx) or text file, or paste the text instead.');
 }
@@ -37,12 +34,14 @@ export const dates = r => [r.start, r.end].filter(Boolean).join(' – ');
 export const contactLine = p => ['location', 'phone', 'email', 'link'].map(k => p.contact?.[k]).filter(Boolean).join('  |  ');
 
 export function plainText(p, d) {
-  return [p.name, d.headline, contactLine(p), '', d.summary, '', 'EXPERIENCE',
+  return [p.name, ...(d.headline ? [d.headline] : []), contactLine(p), '', ...(d.summary ? [d.summary, ''] : []), 'EXPERIENCE',
     ...shownRoles(p, d).flatMap(r => ['', `${r.title}, ${r.employer}${r.location ? `, ${r.location}` : ''}`, dates(r), ...r.bullets.map(b => `- ${b.text}`)]),
-    '', 'SKILLS', (d.skills || []).map(s => s.name).join(', '),
+    '', 'SKILLS', ...skillLines(d),
     ...(p.education?.length ? ['', 'EDUCATION', ...p.education.map(eduLine)] : []),
     ...(p.certs?.length ? ['', 'CERTIFICATES', ...p.certs] : [])].join('\n');
 }
+/// Skills by group, for resumes that sort them ("Tools: Excel, SAP").
+export const skillLines = d => { const by = Map.groupBy(d.skills || [], s => s.group || ''); return [...by].map(([g, l]) => `${g ? `${g}: ` : ''}${l.map(s => s.name).join(', ')}`); };
 export const eduLine = e => [e.credential, e.school, e.dates].filter(Boolean).join(', ');
 
 /// Titles, employers and dates always come from the person's own details, never from Claude's draft.
@@ -67,11 +66,11 @@ export async function resumeDocx(p, d) {
   const { Paragraph, TextRun, HeadingLevel, TabStopType, BorderStyle } = window.docx;
   const h = text => new Paragraph({ heading: HeadingLevel.HEADING_2, keepNext: true, spacing: { before: 220, after: 80 }, border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: '888888', space: 2 } }, children: [new TextRun({ text, bold: true, size: 24, color: '000000', font: 'Calibri' })] });
   const para = text => new Paragraph({ children: [new TextRun(text)] });
-  return build([...head(p, d.headline), para(d.summary || ''), h('Experience'),
+  return build([...head(p, d.headline), ...(d.summary ? [para(d.summary)] : []), h('Experience'),
     ...shownRoles(p, d).flatMap(r => [
       new Paragraph({ keepNext: true, spacing: { before: 120, after: 40 }, tabStops: [{ type: TabStopType.RIGHT, position: 10080 }], children: [new TextRun({ text: r.title || '', bold: true }), new TextRun(`, ${r.employer || ''}${r.location ? `, ${r.location}` : ''}`), new TextRun(`\t${dates(r)}`)] }),
       ...r.bullets.map(b => new Paragraph({ bullet: { level: 0 }, spacing: { after: 40 }, children: [new TextRun(b.text)] }))]),
-    ...(d.skills?.length ? [h('Skills'), para(d.skills.map(s => s.name).join(', '))] : []),
+    ...(d.skills?.length ? [h('Skills'), ...skillLines(d).map(para)] : []),
     ...(p.education?.length ? [h('Education'), ...p.education.map(e => para(eduLine(e)))] : []),
     ...(p.certs?.length ? [h('Certificates'), ...p.certs.map(para)] : [])]);
 }

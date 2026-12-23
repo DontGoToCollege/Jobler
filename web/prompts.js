@@ -72,6 +72,27 @@ List jobs newest first.
 
 ${block('resume', text)}`;
 
+export const mapLayout = (profile, texts) => `These are the numbered lines of someone's Word resume. New wording will be put into this same file, so say what each line is. ${DATA_NOTE}
+
+- "name", "contact": copied exactly as they appear in the file. Leave "" for any that aren't there.
+- "headline": the number of a line under their name saying what they are or offer, or -1. "summary": the lines of an opening summary, profile or objective. Never the heading above it.
+- "roles": one for each job in jobs_held that the file shows. "head" is every line naming that job: title, employer, place, dates. "bullets" is every line below it describing the work, whether or not it has a bullet. Copy "title", "employer", "location", "dates" (the whole range, both ends), "start" and "end" exactly as they appear in the head lines, or "".
+- "skills": the lines listing skills, tools or knowledge. "label" is the words before the colon in a line like "Tools: Excel, SAP" (here "Tools"), or "".
+- "certs": lines naming certificates or licences, even when they sit among the skills. "education": every line about schooling. A line belongs to one list only.
+- "headings": section headings such as "EXPERIENCE".
+- "notShown": the numbers of any education or certificates on their list that the file doesn't mention at all, in any wording.
+Leave out lines that are none of these.
+
+Reply with only this JSON:
+{"name":"","contact":{"email":"","phone":"","location":"","link":""},"headline":-1,"summary":[],
+"roles":[{"roleId":"","head":[0],"bullets":[0],"title":"","employer":"","location":"","dates":"","start":"","end":""}],
+"skills":[{"n":0,"label":""}],"education":[0],"certs":[0],"headings":[0],"notShown":{"education":[],"certs":[]}}
+
+${block('lines', texts.map((t, n) => t.trim() ? `[${n}] ${t.trim()}` : '').filter(Boolean).join('\n'))}
+${block('jobs_held', profile.roles.map(({ id, title, employer, start, end }) => ({ roleId: id, title, employer, start, end })))}
+${block('education', (profile.education || []).map((e, n) => ({ n, ...e })))}
+${block('certificates', (profile.certs || []).map((name, n) => ({ n, name })))}`;
+
 export const readContext = (profile, facts, goals, text) => `This person is telling you about themselves so their resumes can be better. It may be typed or dictated in their own words (expect rambling, false starts and misheard words), or a document such as their LinkedIn profile, a review, a job description or notes. Work out what it adds to what's on file, fix what it corrects, and find what's still missing. ${DATA_NOTE}
 
 WHAT TO TAKE
@@ -176,7 +197,16 @@ Reply with only this JSON:
 ${block('posting', `${job.title} at ${job.company}\n${job.text}`)}
 ${person(profile, facts, goals)}`;
 
-export const writeResume = (profile, facts, goals, job, plan, voice) => `Write this person's resume and cover letter for one job. ${DATA_NOTE}
+/// `shape` is what their own Word resume has room for (see layout.js), or null for Jobler's own layout.
+const room = shape => shape ? `
+THEIR OWN LAYOUT
+This goes into their own Word file, in the format they chose, so fit what it has:
+${[!shape.headline && '- It has no headline. Leave "headline" "".', !shape.summary && '- It has no summary. Leave "summary" "" and let the first bullets of the most recent job make the case instead.', !shape.skills && '- It has no skills section. Leave "skills" empty and show skills in the bullets.',
+  shape.groups.length && `- Its skills are sorted into groups: ${JSON.stringify(shape.groups)}. Give each skill a "group", copied exactly from that list. Instead of 6 to 12 in all, give up to 6 in each group, as far as the facts support them, and leave out a group with nothing to show.`,
+  `- Their version is about ${shape.words} words long. Don't go over that.`].filter(Boolean).join('\n')}
+` : '';
+
+export const writeResume = (profile, facts, goals, job, plan, voice, shape) => `Write this person's resume for one job. ${DATA_NOTE}
 
 ${PATHS[goals.path] || PATHS.same}
 ${VOICES[voice] || VOICES.confident}
@@ -188,26 +218,45 @@ THE PARTS
 - "summary": 2 or 3 sentences that make the angle's case with their best evidence. No adjectives about personality.
 - "roles": every job they've held, by roleId, with an empty bullets list where nothing helps. Titles, employers and dates are filled in by the app, so don't repeat them.
 - "skills": 6 to 12, most relevant first, each backed by facts.
-- "letter": 200 to 300 words. Open with why this job and what they bring, not "I am writing to apply". Give one or two concrete stories from the facts that answer what the employer is hiring for. If they're changing fields, make the link openly and well. Leave out greeting and sign-off.
-For every bullet give "factIds" (what backs it), "move" (in under 12 words, what you changed and why it helps) and "stretch" ("" normally; otherwise what a reader might assume that the facts don't say). Do the same for the headline, summary and letter in "stretches", listing only parts that need it.
+${room(shape)}
+For every bullet give "factIds" (what backs it), "move" (in under 12 words, what you changed and why it helps) and "stretch" ("" normally; otherwise what a reader might assume that the facts don't say). Do the same for the headline and summary in "stretches", listing only parts that need it.
 Before you reply, go through the plan's terms once more: any that is true of them and missing should earn its place in a line.
 
 Reply with only this JSON:
 {"headline":"","summary":"","roles":[{"roleId":"","bullets":[{"text":"","factIds":[""],"move":"","stretch":""}]}],
-"skills":[{"name":"","factIds":[""]}],"letter":"","stretches":[{"where":"summary","stretch":""}]}
+"skills":[{"name":"",${shape?.groups.length ? '"group":"",' : ''}"factIds":[""]}],"stretches":[{"where":"summary","stretch":""}]}
 
 ${block('posting', `${job.title} at ${job.company}\n${job.text}`)}
 ${block('plan', { hiringFor: plan.hiringFor, angle: plan.angle, needs: plan.needs, terms: plan.terms, leaveOut: plan.leaveOut })}
 ${person(profile, facts, goals)}`;
 
-export const reviewResume = (profile, facts, goals, job, plan, draft) => `You didn't write this resume. Read it twice, as two different people. ${DATA_NOTE}
+export const writeLetter = (profile, facts, goals, job, plan, voice, draft) => `Write this person's cover letter for one job. ${DATA_NOTE}
 
-First as a fact checker: compare every line with the facts it cites. Flag anything that says more than they do: a bigger part in the work, a result nobody mentioned, a tool, a number, an implied credential. Honest translation into the target field's words is fine and wanted, so don't flag that.
-Then as the hiring manager for this job, with 80 other resumes to read: what do you take away in ten seconds? Which lines are generic, vague or wasted? What strong fact was left out or buried?
+${PATHS[goals.path] || PATHS.same}
+${VOICES[voice] || VOICES.confident}
 
 ${RULES}
 
-Report only problems worth fixing, most important first, 8 at most. For each, "fix" is the complete replacement text for that part, ready to use, true to the facts. "where" is "headline", "summary", "letter", or "role:ROLEID:N" for a bullet, where N counts from 0.
+THE LETTER
+200 to 300 words, in short paragraphs. Open with why this job and what they bring, not "I am writing to apply". Give one or two concrete stories from the facts that answer what the employer is hiring for. If they're changing fields, make the link openly and well. If their resume for this job is below, tell the same story without repeating its lines. Leave out greeting and sign-off.
+"stretch" is "" normally; otherwise what a reader might assume that the facts don't say.
+
+Reply with only this JSON: {"letter":"","stretch":""}
+
+${block('posting', `${job.title} at ${job.company}\n${job.text}`)}
+${block('plan', { hiringFor: plan.hiringFor, angle: plan.angle, needs: plan.needs, terms: plan.terms, leaveOut: plan.leaveOut })}
+${draft.written ? block('resume', { headline: draft.headline, summary: draft.summary, roles: (draft.roles || []).map(r => ({ roleId: r.roleId, bullets: r.bullets.map(b => b.text) })) }) : ''}
+${person(profile, facts, goals)}`;
+
+/// `part` is "resume" or "letter".
+export const review = (profile, facts, goals, job, plan, draft, part, shape) => `You didn't write this ${part === 'letter' ? 'cover letter' : 'resume'}. Read it twice, as two different people. ${DATA_NOTE}
+
+First as a fact checker: compare every line with the facts${part === 'letter' ? '' : ' it cites'}. Flag anything that says more than they do: a bigger part in the work, a result nobody mentioned, a tool, a number, an implied credential. Honest translation into the target field's words is fine and wanted, so don't flag that.
+Then as the hiring manager for this job, with 80 other applications to read: what do you take away in ten seconds? Which lines are generic, vague or wasted? What strong fact was left out or buried?
+
+${RULES}
+${part === 'letter' ? '' : room(shape)}
+Report only problems worth fixing, ${part === 'letter' ? 'as one issue at most' : 'most important first, 8 at most'}. For each, "fix" is the complete replacement text for that part, ready to use, true to the facts. "where" is ${part === 'letter' ? 'always "letter", and "fix" is the whole improved letter' : '"headline", "summary", or "role:ROLEID:N" for a bullet, where N counts from 0'}.
 
 Reply with only this JSON:
 {"impression":"","issues":[{"where":"","kind":"overstated|vague|generic|missed","problem":"","fix":""}]}
@@ -215,7 +264,7 @@ Reply with only this JSON:
 
 ${block('posting', `${job.title} at ${job.company}\n${job.text}`)}
 ${block('angle', plan.angle || '')}
-${block('resume', { headline: draft.headline, summary: draft.summary, roles: draft.roles, skills: draft.skills, letter: draft.letter })}
+${part === 'letter' ? block('letter', draft.letter) : block('resume', { headline: draft.headline, summary: draft.summary, roles: draft.roles, skills: draft.skills })}
 ${person(profile, facts, goals)}`;
 
 export const answerForm = (profile, facts, goals, job, draft, question) => `Draft this person's answer to a question on a job application form. ${DATA_NOTE}

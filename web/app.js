@@ -3,10 +3,11 @@ import * as P from './prompts.js';
 import { guard, fit } from './check.js';
 import { load, put, patch, refresh, remove } from './store.js';
 import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
+import { takeFile, checkMap, fillDocx, shapeOf, same } from './layout.js';
 import { draw } from './views.js';
 import { BOARDS, open, readResults, readPosting } from './boards.js';
 
-export const VERSION = '0.4.1';
+export const VERSION = '0.5.0';
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
 
@@ -14,10 +15,12 @@ export const S = {
   tab: 'you', jobId: '', saved: false, stuck: false, busy: '', typed: {}, asks: [], boardNotes: [], differences: [], suggest: [], mic: 'off', version: VERSION,
   profile: { name: '', contact: {}, roles: [], education: [], certs: [], extra: '', apply: {} },
   goals: { path: 'same', roles: '', why: '', strengths: '', avoid: '', salary: '', location: '', remote: 'any' },
-  facts: [], jobs: [], drafts: [],
+  facts: [], jobs: [], drafts: [], files: [],
 };
 export const job = () => S.jobs.find(j => j.id === S.jobId);
 export const draftOf = id => S.drafts.find(d => d.id === id);
+/// Their own Word resume, if they've given one: {name, data, words, map}.
+const ownFile = () => S.files.find(f => f.id === 'resume');
 
 let redraw = false;
 /// Never redraws under someone typing on the resume page; it waits until they leave the line.
@@ -93,10 +96,10 @@ async function importText(text) {
   // Answers and hand-added facts outlive a new resume: move them to the matching job.
   const before = S.profile.roles;
   const kept = S.facts.filter(f => f.from !== 'resume');
-  for (const f of kept) {
-    const was = before.find(x => x.id === f.roleId);
-    f.roleId = roles.find(x => was && x.employer.toLowerCase() === was.employer.toLowerCase() && x.title.toLowerCase() === was.title.toLowerCase())?.id || '';
-  }
+  const moved = id => { const was = before.find(x => x.id === id); return roles.find(x => was && x.employer.toLowerCase() === was.employer.toLowerCase() && x.title.toLowerCase() === was.title.toLowerCase())?.id || ''; };
+  for (const f of kept) f.roleId = moved(f.roleId);
+  const own = ownFile();
+  if (own) { own.map.roles.forEach(r => { r.roleId = moved(r.roleId); }); await save('files', own, own.id); }
   S.profile = { extra: S.profile.extra || '', apply: S.profile.apply || {}, name: str(r.name), contact: Object.fromEntries(['email', 'phone', 'location', 'link'].map(k => [k, str(r.contact?.[k])])), roles,
     education: list(r.education).map(e => ({ school: str(e.school), credential: str(e.credential), dates: str(e.dates) })), certs: list(r.certs).map(str).filter(Boolean) };
   const fresh = list(r.facts).filter(f => str(f.text)).map(f => ({ id: newId('f'), roleId: ids[f.roleId] || '', text: str(f.text), part: ['led', 'did', 'helped'].includes(f.part) ? f.part : 'did', from: 'resume' }));
@@ -105,6 +108,25 @@ async function importText(text) {
   await save('profile', S.profile);
   await Promise.all([...S.facts.map(saveFact), ...old.map(f => remove('facts', f.id).catch(() => {}))]);
 }
+
+/// Keeps their Word resume, so every resume Jobler writes comes out in its format. Changes nothing else: where its details differ, they choose.
+async function useFormat(file) {
+  need(S.profile.roles.length, 'Read your resume in first, so Jobler knows which jobs it is looking at.');
+  const { texts, ...kept } = await takeFile(file);
+  const map = checkMap(await ask('Learning the format of your resume…', P.mapLayout(S.profile, texts), { modelTier: 'default' }), texts, S.profile);
+  need(map.roles.length, "None of your jobs could be found in that file. Check that the job titles on this page match the ones in it, then add it again.");
+  const f = { id: 'resume', ...kept, map };
+  await put('files', f, f.id);
+  S.files = [f];
+  const differ = (was, now) => was && !same(was, now);
+  const fixes = [['name', '', map.name, S.profile.name], ...Object.entries(map.contact).map(([k, v]) => [k, '', v, S.profile.contact[k]]), ...map.roles.flatMap(r => ['title', 'employer', 'location', 'start', 'end'].map(k => [k, r.roleId, r[k], S.profile.roles.find(x => x.id === r.roleId)[k]]))];
+  S.suggest = [...S.suggest.filter(x => x.kind !== 'detail'), ...fixes.filter(([, , was, now]) => differ(was, now)).map(([field, id, text]) => ({ kind: 'detail', field, id, text, why: 'This is how your Word file has it.' }))];
+  savePending();
+  const lost = S.profile.roles.length - map.roles.length;
+  toast(`Your resumes now come out in the format of ${f.name}.${lost ? ` ${lost} of your jobs ${lost === 1 ? "isn't" : "aren't"} in that file, so ${lost === 1 ? 'it is' : 'they are'} added in the same style.` : ''}${S.suggest.some(x => x.kind === 'detail') ? ' Some of its details differ from yours: check them below.' : ''}`, true);
+}
+/// Where a suggested detail belongs: their name, a contact field, or a field of one job.
+const detail = x => x.id ? S.profile.roles.find(r => r.id === x.id) : x.field === 'name' ? S.profile : S.profile.contact;
 
 /// Reads anything else about them (what they typed or said, a LinkedIn PDF, a review) and adds only what's new.
 /// Blank goals are filled in; changes to anything already there are only suggested.
@@ -130,7 +152,7 @@ async function workIn(text, from) {
     else { S.goals[k] = v; filled.push(k); }
   }
   for (const u of list(r.updates)) if (str(u.text) && S.facts.some(f => f.id === u.factId && f.text !== str(u.text))) suggest.push({ kind: 'fact', id: u.factId, text: str(u.text), why: str(u.why) });
-  S.suggest = suggest; S.differences = list(r.differences).map(str).filter(Boolean);
+  S.suggest = [...S.suggest.filter(x => x.kind === 'detail'), ...suggest]; S.differences = list(r.differences).map(str).filter(Boolean);
   S.asks = list(r.questions).filter(q => str(q.ask));
   savePending();
   await saveParts('profile', 'roles', 'certs', 'name', 'contact');
@@ -323,21 +345,39 @@ async function plan(j) {
 
 async function write(j) {
   const d = draftOf(j.id);
-  const r = await ask('Writing your resume and letter…', P.writeResume(S.profile, S.facts, S.goals, j, d.plan, d.voice));
-  need(str(r.summary) && list(r.roles).length, 'The draft came back incomplete. Try again.');
-  Object.assign(d, { headline: str(r.headline), summary: str(r.summary), letter: str(r.letter), review: null, written: Date.now(),
-    stretches: Object.fromEntries(list(r.stretches).filter(s => str(s.stretch)).map(s => [str(s.where), str(s.stretch)])),
-    skills: list(r.skills).map(s => ({ name: str(s.name), factIds: list(s.factIds) })).filter(s => s.name),
+  const shape = shapeOf(ownFile()), group = g => shape?.groups.find(x => same(x, g)) || '';
+  const r = await ask('Writing your resume…', P.writeResume(S.profile, S.facts, S.goals, j, d.plan, d.voice, shape));
+  need(list(r.roles).some(x => list(x.bullets).length) && (str(r.summary) || (shape && !shape.summary)), 'The draft came back incomplete. Try again.');
+  const letter = d.stretches?.letter;
+  Object.assign(d, { headline: str(r.headline), summary: str(r.summary), review: null, written: Date.now(),
+    stretches: { ...Object.fromEntries(list(r.stretches).filter(s => str(s.stretch)).map(s => [str(s.where), str(s.stretch)])), ...(letter && { letter }) },
+    skills: list(r.skills).map(s => ({ name: str(s.name), factIds: list(s.factIds), ...(group(s.group) && { group: group(s.group) }) })).filter(s => s.name),
     roles: list(r.roles).map(x => ({ roleId: x.roleId, bullets: list(x.bullets).filter(b => str(b.text)).map(b => ({ text: str(b.text), factIds: list(b.factIds), move: str(b.move), stretch: str(b.stretch) })) })) });
-  if (j.status === 'new') { j.status = 'drafting'; saveJob(j); }
-  recheck(d, j); await saveDraft(d); render();
-  await review(j);
+  await written(j, d, 'resume');
 }
 
-async function review(j) {
+/// The letter is written, redone and reviewed on its own: neither piece ever touches the other.
+async function writeLetter(j) {
   const d = draftOf(j.id);
-  const r = await ask('Reading it back as a sceptical hiring manager…', P.reviewResume(S.profile, S.facts, S.goals, j, d.plan, d));
-  d.review = { impression: str(r.impression), issues: list(r.issues).filter(i => at(d, i.where) && str(i.fix)).map(i => ({ where: i.where, kind: str(i.kind), problem: str(i.problem), fix: str(i.fix) })) };
+  const r = await ask('Writing your cover letter…', P.writeLetter(S.profile, S.facts, S.goals, j, d.plan, d.voice, d));
+  need(str(r.letter), 'The letter came back empty. Try again.');
+  Object.assign(d, { letter: str(r.letter), letterReview: null, stretches: { ...d.stretches, letter: str(r.stretch) } });
+  // Reviews from before the two were separate can hold a fix for the old letter.
+  if (d.review) d.review.issues = d.review.issues.filter(i => i.where !== 'letter');
+  await written(j, d, 'letter');
+}
+
+async function written(j, d, part) {
+  if (j.status === 'new') { j.status = 'drafting'; saveJob(j); }
+  recheck(d, j); await saveDraft(d); render();
+  await review(j, part);
+}
+
+const REVIEW = { resume: 'review', letter: 'letterReview' };
+async function review(j, part) {
+  const d = draftOf(j.id);
+  const r = await ask('Reading it back as a sceptical hiring manager…', P.review(S.profile, S.facts, S.goals, j, d.plan, d, part, shapeOf(ownFile())));
+  d[REVIEW[part]] = { impression: str(r.impression), issues: list(r.issues).filter(i => at(d, i.where) && (i.where === 'letter') === (part === 'letter') && str(i.fix)).map(i => ({ where: i.where, kind: str(i.kind), problem: str(i.problem), fix: str(i.fix) })) };
   await saveDraft(d);
 }
 
@@ -357,6 +397,8 @@ async function saveAs(filename, make) {
   need(downloads, 'Downloads work when Jobler is open in Claude. You can copy the text instead.');
   await downloads.save({ filename, data: await make() });
 }
+/// In their own Word file if they've given one, otherwise in Jobler's layout.
+export const makeResume = d => ownFile() ? fillDocx(ownFile(), S.profile, d) : resumeDocx(S.profile, d);
 const fileName = (j, what) => `${S.profile.name || 'Resume'} - ${j.company || j.title} - ${what}`.replace(/[\\/:*?"<>|]+/g, '').slice(0, 120) + '.docx';
 
 // ---- Buttons
@@ -365,7 +407,7 @@ const DO = {
   import: () => act(() => importText(S.typed.paste || '')),
   context: () => act(async () => { if (S.mic === 'listening') await mic.stop(); await workIn(S.profile.extra || '', 'context'); }),
   dictate,
-  take: i => { const x = S.suggest.splice(i, 1)[0]; if (x.kind === 'goal') { S.goals[x.id] = x.text; saveParts('goals', x.id); } else { const f = S.facts.find(y => y.id === x.id); if (f) { f.text = x.text; saveFact(f); } } savePending(); render(); },
+  take: i => { const x = S.suggest.splice(i, 1)[0]; if (x.kind === 'goal') { S.goals[x.id] = x.text; saveParts('goals', x.id); } else if (x.kind === 'detail') { const o = detail(x); if (o) o[x.field] = x.text; saveParts('profile', x.id ? 'roles' : x.field === 'name' ? 'name' : 'contact'); } else { const f = S.facts.find(y => y.id === x.id); if (f) { f.text = x.text; saveFact(f); } } savePending(); render(); },
   leave: i => { S.suggest.splice(i, 1); savePending(); render(); },
   scoreall: () => act(async () => { for (let i = 0; i < S.jobs.length; i += 12) await score(S.jobs.slice(i, i + 12)); }),
   copylink: id => copy(S.jobs.find(j => j.id === id).url),
@@ -408,12 +450,15 @@ const DO = {
   plan: id => act(() => plan(S.jobs.find(j => j.id === id))),
   keepgaps: id => act(async () => { keepAnswers(draftOf(id).plan.questions, 'gap'); await plan(job()); }),
   write: id => act(() => write(S.jobs.find(j => j.id === id))),
-  review: id => act(() => review(S.jobs.find(j => j.id === id))),
-  fix: i => { const j = job(), d = draftOf(j.id), x = d.review.issues.splice(i, 1)[0]; at(d, x.where).set(x.fix); recheck(d, j); saveDraft(d); render(); },
-  skip: i => { const d = draftOf(S.jobId); d.review.issues.splice(i, 1); saveDraft(d); render(); },
+  writeletter: id => act(() => writeLetter(S.jobs.find(j => j.id === id))),
+  review: part => act(() => review(job(), part)),
+  fix: where => { const j = job(), d = draftOf(j.id), [part, i] = where.split(':'), x = d[REVIEW[part]].issues.splice(i, 1)[0]; at(d, x.where).set(x.fix); recheck(d, j); saveDraft(d); render(); },
+  skip: where => { const d = draftOf(S.jobId), [part, i] = where.split(':'); d[REVIEW[part]].issues.splice(i, 1); saveDraft(d); render(); },
+  view: v => { S.view = v; render(); },
+  dropformat: () => { S.files = []; remove('files', 'resume').catch(() => toast('That could not be removed. Try again.')); render(); },
   delbullet: where => { const j = job(), d = draftOf(j.id), [, id, n] = where.split(':'); d.roles.find(r => r.roleId === id).bullets.splice(n, 1); d.review = null; recheck(d, j); saveDraft(d); render(); },
   delskill: i => { const j = job(), d = draftOf(j.id); d.skills.splice(i, 1); recheck(d, j); saveDraft(d); render(); },
-  docx: () => act(() => { const j = job(); return saveAs(fileName(j, 'Resume'), () => resumeDocx(S.profile, draftOf(j.id))); }),
+  docx: () => act(() => { const j = job(); return saveAs(fileName(j, 'Resume'), () => makeResume(draftOf(j.id))); }),
   letter: () => act(() => { const j = job(); return saveAs(fileName(j, 'Letter'), () => letterDocx(S.profile, draftOf(j.id), j)); }),
   copy: () => copy(plainText(S.profile, draftOf(S.jobId))),
   handoff: () => { const j = job(); if (['new', 'drafting'].includes(j.status)) { j.status = 'ready'; saveJob(j); } copy(`Use Jobler to apply for this job: "${j.title}" at ${j.company || 'the employer'} (Jobler job ${j.id}).`); render(); },
@@ -471,8 +516,14 @@ function keep(el, done) {
 }
 document.addEventListener('input', e => { if (e.target.dataset?.save) keep(e.target, false); });
 document.addEventListener('change', e => {
-  const el = e.target, read = { file: importText, doc: t => workIn(t, 'document') }[el.id];
-  if (read && el.files[0]) return act(async () => { busy('Opening your file…'); await read(await readFile(el.files[0])); });
+  const el = e.target, file = el.files?.[0], read = { file: importText, doc: t => workIn(t, 'document') }[el.id];
+  if (el.id === 'format' && file) return act(() => useFormat(file));
+  if (read && file) return act(async () => {
+    busy('Opening your file…');
+    await read(await readFile(file));
+    // A Word resume brings its format along.
+    if (el.id === 'file' && /\.docx$/i.test(file.name)) await useFormat(file);
+  });
   if (!el.dataset.save) return;
   keep(el, true);
   if (/^goals::path$|:(status|applyUrl)$/.test(el.dataset.save)) render();
@@ -509,11 +560,11 @@ function adopt(got) {
   if (got.profile) S.profile = { ...S.profile, ...got.profile };
   if (got.goals) S.goals = { ...S.goals, ...got.goals };
   if (got.pending) for (const k of ['asks', 'suggest', 'differences']) S[k] = list(got.pending[k]);
-  Object.assign(S, { facts: got.facts, jobs: got.jobs.sort((a, b) => b.found - a.found), drafts: got.drafts });
+  Object.assign(S, { facts: got.facts, jobs: got.jobs.sort((a, b) => b.found - a.found), drafts: got.drafts, files: got.files });
 }
 const flat = v => JSON.stringify(v, (_, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
 const byId = l => [...l].sort((a, b) => a.id < b.id ? -1 : 1);
-const all = x => flat([x.profile, x.goals, x.asks, x.suggest, x.differences, byId(x.facts), byId(x.jobs), byId(x.drafts)]);
+const all = x => flat([x.profile, x.goals, x.asks, x.suggest, x.differences, byId(x.facts), byId(x.jobs), byId(x.drafts), x.files]);
 
 /// Something changed in storage: another open copy of Jobler, or this one's own save coming back.
 let missed = false;
