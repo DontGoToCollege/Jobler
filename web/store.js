@@ -5,10 +5,10 @@ const LISTS = ['facts', 'jobs', 'drafts'];
 let db = null, base = '', stops = [], unsaved = 0, news = null, latest = null, tell = () => {};
 const queue = new Map();
 
-/// Resolves {saved, profile, goals, facts, jobs, drafts}, then calls onNews with the same shape whenever another copy changes something.
+/// Resolves {saved, profile, goals, pending, facts, jobs, drafts}, then calls onNews with the same shape whenever another copy changes something.
 /// Throws if storage exists but can't be read, so nothing gets overwritten.
 export async function load(onNews) {
-  const empty = { saved: false, profile: null, goals: null, facts: [], jobs: [], drafts: [] };
+  const empty = { saved: false, profile: null, goals: null, pending: null, facts: [], jobs: [], drafts: [] };
   const claude = window.claude;
   if (!claude?.use) return empty;
   const [store, user] = await Promise.all([claude.use('db'), claude.use('user')]);
@@ -24,7 +24,7 @@ export async function load(onNews) {
       take(snap.docs);
       if (heard.size <= LISTS.length) { heard.add(name); if (heard.size > LISTS.length) { clearTimeout(timer); ok(); } } else { news = now; pass(); }
     }, no));
-    hear(root, 'me', docs => { for (const k of ['profile', 'goals']) now[k] = structuredClone(docs.find(d => d.id === k)?.data() ?? null); });
+    hear(root, 'me', docs => { for (const k of ['profile', 'goals', 'pending']) now[k] = structuredClone(docs.find(d => d.id === k)?.data() ?? null); });
     for (const l of LISTS) hear(`${root}/lists/${l}`, l, docs => { now[l] = docs.map(d => ({ ...structuredClone(d.data()), id: d.id })); });
   });
   db = store; base = root; latest = now;

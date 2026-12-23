@@ -6,7 +6,7 @@ import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
 import { draw } from './views.js';
 import { BOARDS, open, readResults, readPosting } from './boards.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
 
@@ -31,6 +31,8 @@ function toast(text, stay = false) {
 async function save(kind, value, id) {
   try { await put(kind, value, id); } catch { toast('That change could not be saved. Check your connection, then change it again.'); }
 }
+/// Questions and corrections still waiting for an answer: they cost usage to make, so they outlive the page.
+const savePending = () => save('pending', { asks: S.asks, suggest: S.suggest, differences: S.differences });
 /// Saves only the named parts of the profile or goals, so another open copy's changes to the rest survive.
 async function saveParts(kind, ...parts) {
   try { await patch(kind, Object.fromEntries(parts.map(k => [k, S[kind][k]])), S[kind]); } catch { toast('That change could not be saved. Check your connection, then change it again.', true); }
@@ -130,6 +132,7 @@ async function workIn(text, from) {
   for (const u of list(r.updates)) if (str(u.text) && S.facts.some(f => f.id === u.factId && f.text !== str(u.text))) suggest.push({ kind: 'fact', id: u.factId, text: str(u.text), why: str(u.why) });
   S.suggest = suggest; S.differences = list(r.differences).map(str).filter(Boolean);
   S.asks = list(r.questions).filter(q => str(q.ask));
+  savePending();
   await saveParts('profile', 'roles', 'certs', 'name', 'contact');
   if (filled.length) await saveParts('goals', ...filled);
   const n = (c, one) => c ? [`${c} ${one}${c === 1 ? '' : 's'}`] : [], added = [...n(facts.length, 'fact'), ...n(roles.length, 'job'), ...n(certs.length, 'certificate'), ...n(filled.length, 'goal')];
@@ -362,8 +365,8 @@ const DO = {
   import: () => act(() => importText(S.typed.paste || '')),
   context: () => act(async () => { if (S.mic === 'listening') await mic.stop(); await workIn(S.profile.extra || '', 'context'); }),
   dictate,
-  take: i => { const x = S.suggest.splice(i, 1)[0]; if (x.kind === 'goal') { S.goals[x.id] = x.text; saveParts('goals', x.id); } else { const f = S.facts.find(y => y.id === x.id); if (f) { f.text = x.text; saveFact(f); } } render(); },
-  leave: i => { S.suggest.splice(i, 1); render(); },
+  take: i => { const x = S.suggest.splice(i, 1)[0]; if (x.kind === 'goal') { S.goals[x.id] = x.text; saveParts('goals', x.id); } else { const f = S.facts.find(y => y.id === x.id); if (f) { f.text = x.text; saveFact(f); } } savePending(); render(); },
+  leave: i => { S.suggest.splice(i, 1); savePending(); render(); },
   scoreall: () => act(async () => { for (let i = 0; i < S.jobs.length; i += 12) await score(S.jobs.slice(i, i + 12)); }),
   copylink: id => copy(S.jobs.find(j => j.id === id).url),
   addrole: () => { S.profile.roles.unshift({ id: newId('r'), title: '', employer: '', location: '', start: '', end: '' }); saveParts('profile', 'roles'); render(); },
@@ -376,9 +379,10 @@ const DO = {
     need(S.facts.length, 'Add your resume or a few facts first.');
     const asked = S.facts.filter(f => f.from === 'answer').map(f => f.asked);
     S.asks = list((await ask('Looking for what your resume leaves out…', P.interview(S.profile, S.facts, S.goals, asked))).questions).filter(q => str(q.ask));
+    savePending();
   }),
   useanswer: where => { const [prefix, i] = where.split(':'), q = (prefix === 'ask' ? S.asks : draftOf(S.jobId)?.plan.questions)?.[i]; if (!q) return; S.typed[prefix + i] = str(q.example); render(); $(prefix + i)?.focus(); },
-  keepasks: () => { try { keepAnswers(S.asks, 'ask'); S.asks = []; toast('Saved. These now feed every resume you make.'); } catch (e) { toast(e.say); } render(); },
+  keepasks: () => { try { keepAnswers(S.asks, 'ask'); S.asks = []; savePending(); toast('Saved. These now feed every resume you make.'); } catch (e) { toast(e.say); } render(); },
   search: () => act(search),
   paste: () => act(async () => {
     const text = str(S.typed.posting);
@@ -504,11 +508,12 @@ addEventListener('hashchange', route);
 function adopt(got) {
   if (got.profile) S.profile = { ...S.profile, ...got.profile };
   if (got.goals) S.goals = { ...S.goals, ...got.goals };
+  if (got.pending) for (const k of ['asks', 'suggest', 'differences']) S[k] = list(got.pending[k]);
   Object.assign(S, { facts: got.facts, jobs: got.jobs.sort((a, b) => b.found - a.found), drafts: got.drafts });
 }
 const flat = v => JSON.stringify(v, (_, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
 const byId = l => [...l].sort((a, b) => a.id < b.id ? -1 : 1);
-const all = x => flat([x.profile, x.goals, byId(x.facts), byId(x.jobs), byId(x.drafts)]);
+const all = x => flat([x.profile, x.goals, x.asks, x.suggest, x.differences, byId(x.facts), byId(x.jobs), byId(x.drafts)]);
 
 /// Something changed in storage: another open copy of Jobler, or this one's own save coming back.
 let missed = false;
