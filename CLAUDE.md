@@ -14,6 +14,7 @@ Finds jobs that fit you, and rewrites your real experience for each one, using y
 - Job titles, employers and dates come from the profile, never from Claude's draft (`shownRoles` in `web/files.js`).
 - `guard()` in `web/check.js` flags numbers, credentials, ownership and lines the facts don't back. A question's text is never evidence, only the answer.
 - Searches keep only jobs and links that appear in the boards' raw results.
+- Indeed (seen live, 2026-12-22): search results have no description, `JOBSEARCH_n` ids only last for that session, and a job's link changes every time. So open postings straight after searching, use one only if title and company match (`isFor`), and never spot duplicates by link alone. ZipRecruiter's and Dice's results haven't been seen yet.
 - Personal data stays in `data/users/<id>/` (private even from the artifact's owner). If loading fails, stop rather than save over it. No real person's details in this repo, test data included.
 - Saved field names stay readable by newer versions.
 

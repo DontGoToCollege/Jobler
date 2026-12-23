@@ -5,7 +5,7 @@ import { load, put, remove } from './store.js';
 import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
 import { draw } from './views.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const BOARDS = { Indeed: ['search_jobs', 'get_job_details'], ZipRecruiter: ['search_jobs'], Dice: ['search_jobs'] };
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
@@ -129,7 +129,11 @@ async function score(jobs) {
   }
 }
 
-const textOf = r => list(r.content).filter(c => c.type === 'text').map(c => c.text).join('\n') || JSON.stringify(r.payload ?? '');
+function textOf(r) {
+  const text = list(r.content).filter(c => c.type === 'text').map(c => c.text).join('\n') || JSON.stringify(r.payload ?? '');
+  try { const inner = JSON.parse(text)?.result; if (typeof inner === 'string') return inner; } catch { /* plain text already */ }
+  return text;
+}
 
 async function boardTool(mcp, board, tool, seen) {
   let info = null;
@@ -180,17 +184,35 @@ async function search() {
   const added = found.map(j => addJob({ title: str(j.title), company: str(j.company), location: str(j.location), salary: str(j.salary), posted: str(j.posted), summary: str(j.summary), board: ready.includes(j.board) ? j.board : '', boardId: str(j.boardId), url: raw.includes(str(j.url).toLowerCase()) ? link(j.url) : '', text: '' })).filter(Boolean);
   S.boardNotes = [...new Set(S.boardNotes)];
   render();
+  await readPostings(mcp, added);
   if (added.length && S.facts.length) await score(added);
   toast(added.length ? `${added.length} new ${added.length === 1 ? 'job' : 'jobs'} added.` : 'Nothing new this time. Try broader role names on the Goals tab.');
+}
+
+/// Indeed's job ids only last for one search session, so a posting counts only if it names the same job and company.
+const isFor = (text, j) => text.length > 300 && [j.title, j.company].every(x => text.toLowerCase().includes(x.toLowerCase()));
+
+/// Opens each new Indeed job in full, four at a time, while its id still works. Any that fail keep their short listing.
+async function readPostings(mcp, jobs) {
+  const todo = jobs.filter(j => j.board === 'Indeed' && j.boardId);
+  if (todo.length) busy(`Opening ${todo.length} ${todo.length === 1 ? 'posting' : 'postings'}…`);
+  await Promise.all([1, 2, 3, 4].map(async () => {
+    for (let j; (j = todo.shift());) {
+      try {
+        const text = textOf(await mcp.callTool('Indeed', 'get_job_details', { job_id: j.boardId }, { signal: ctl.signal }));
+        if (isFor(text, j)) { j.text = text.slice(0, 20000); saveJob(j); }
+      } catch (e) { if (e.code === 'cancelled') throw e; }
+    }
+  }));
 }
 
 async function fullPosting(j) {
   const mcp = await window.claude?.use?.('mcp');
   need(mcp && j.board === 'Indeed', 'Open the posting and paste its full text here.');
-  const seen = [], tool = await boardTool(mcp, 'Indeed', 'get_job_details', seen);
-  await ask('Getting the full posting…', `Get the full details of this job with the tool, then reply with only {"ok":true}.\n${JSON.stringify({ id: j.boardId, url: j.url, title: j.title, company: j.company })}`, { modelTier: 'quick', tools: [tool] });
-  const text = seen.sort((a, b) => b.length - a.length)[0] || '';
-  need(text.length > 300, 'Indeed did not return the full posting. Open it and paste the text instead.');
+  const seen = [], tools = await Promise.all(BOARDS.Indeed.map(t => boardTool(mcp, 'Indeed', t, seen)));
+  await ask('Getting the full posting…', P.findPosting(j), { modelTier: 'default', tools });
+  const text = seen.filter(t => isFor(t, j)).sort((x, y) => y.length - x.length)[0];
+  need(text, 'Indeed did not return this posting in full. It may have closed. Open it and paste the text instead.');
   j.text = text.slice(0, 20000); saveJob(j);
 }
 

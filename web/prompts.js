@@ -87,7 +87,7 @@ Reply with only this JSON: {"title":"","company":"","location":"","remote":"","s
 
 ${block('posting', text)}`;
 
-export const searchJobs = goals => `Find current job openings for someone with these goals, using the job board tools. Call each board at least once. If they named several kinds of role, spread your searches over them. Include reasonable synonyms for the job titles. ${DATA_NOTE}
+export const searchJobs = goals => `Find current job openings for someone with these goals, using the job board tools. Call each board at least once. If they named several kinds of role, spread your searches over them. Include reasonable synonyms for the job titles, a few words per search. ${DATA_NOTE}
 
 ${block('goals', { roles: goals.roles, path: goals.path, location: goals.location, remote: goals.remote, minimumSalary: goals.salary })}
 
@@ -95,13 +95,18 @@ Return up to 20 different openings that suit the goals, copied from the tool res
 {"jobs":[{"board":"","boardId":"","title":"","company":"","location":"","salary":"","posted":"","url":"","summary":""}]}
 "boardId" is the board's own id for the job if it gives one. "summary" is what the result says about the work and requirements, up to 80 words.`;
 
+export const findPosting = job => `Find this exact job on Indeed again and open it in full with the tools. Search by title and location, pick the result with the same title and company, then get its details using the id from this new search; older ids no longer work. ${DATA_NOTE}
+Reply with only {"found":true}, or {"found":false} if it isn't there.
+
+${block('job', { title: job.title, company: job.company, location: job.location })}`;
+
 export const scoreJobs = (profile, facts, goals, jobs) => `Judge how well each job fits this person. ${DATA_NOTE}
 
 Rate each part from 0 (poor) to 4 (excellent), or null when the posting doesn't say enough:
 - "needs": how well their facts cover what the job truly requires. Count experience that honestly carries over, not only exact matches.
 - "level": is the seniority a realistic step from where they are?
 - "goals": does it move them where they said they want to go?
-- "pay": the stated pay against their minimum. null if no pay is stated.
+- "pay": the stated pay against their minimum, which is per year. Turn hourly pay into yearly at 2,080 hours for full-time work; part-time or gig pay isn't a full salary. null if no pay is stated.
 - "place": location and remote setup against what they want.
 Be candid. A generous rating wastes their evening. A hard requirement they can't meet (a licence, a clearance, a degree with no "or equivalent") makes "needs" 0 or 1 and goes in "blocker", which is otherwise "".
 
