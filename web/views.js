@@ -14,6 +14,9 @@ const partPick = (attr, now) => `<select ${attr} aria-label="Your part in it">${
 
 const STATUS = { new: 'Not started', drafting: 'Drafting', ready: 'Ready to send', applied: 'Applied', heard: 'Heard back', offer: 'Offer', no: 'Turned down', closed: 'Closed' };
 
+/// Jobs still to act on. Once applied for or closed, a job is only on the Applications tab.
+export const todo = j => ['new', 'drafting', 'ready'].includes(j.status);
+
 const questions = (S, qs, prefix) => qs.map((q, i) => `<div class="need"><label for="${prefix}${i}">${esc(q.ask)}</label>
   <small>${esc(q.why)}</small>
   <textarea class="short" id="${prefix}${i}" data-typed="${prefix}${i}" placeholder="Your answer">${esc(S.typed[prefix + i])}</textarea>
@@ -105,7 +108,7 @@ function goals(S) {
 const scoreBox = s => s?.total == null ? '<div class="score">–<small>not scored</small></div>' : `<div class="score">${s.total}<small>fit of 100</small></div>`;
 
 function jobs(S) {
-  const sorted = S.jobs.filter(j => j.status !== 'closed').sort((a, b) => (b.score?.total ?? -1) - (a.score?.total ?? -1));
+  const sorted = S.jobs.filter(todo).sort((a, b) => (b.score?.total ?? -1) - (a.score?.total ?? -1));
   return `<div class="intro"><h2>Jobs worth your time</h2><p>The score is how well a job fits you and your goals. It isn't the odds of being hired, which nobody can know.</p></div>
   <div class="two even"><section class="panel"><h3>Search the job boards</h3><p>Uses your Goals, through your own Indeed, ZipRecruiter and Dice connections.</p><div>${btn('Find jobs', 'search', '', 'main')}</div>${S.boardNotes.map(n => `<p class="small warn">${esc(n)}</p>`).join('')}<small>Jobs are found and scored with AI. Check the details with the employer before you apply.</small></section>
   <section class="panel"><h3>Add one you found</h3><p>From LinkedIn, a company site, anywhere.</p><label>Posting text<textarea id="posting" data-typed="posting">${esc(S.typed.posting)}</textarea></label>
@@ -113,7 +116,7 @@ function jobs(S) {
   ${sorted.length > 1 ? `<div class="row">${btn('Score them all again', 'scoreall')}<small>Do this after changing your facts or goals.</small></div>` : ''}<section>${sorted.map(j => `<article class="job">${scoreBox(j.score)}<div><h3>${esc(j.title)}</h3><p>${esc([j.company, j.location, j.salary || 'pay not stated', j.posted].filter(Boolean).join(' · '))}</p>
     ${j.score ? `${j.score.blocker ? `<p class="warn">Likely blocker: ${esc(j.score.blocker)}</p>` : ''}<p>${esc(j.score.why)}</p><p class="small"><b>Your best card:</b> ${esc(j.score.strongest)}</p><p class="small"><b>Biggest gap:</b> ${esc(j.score.gap)}</p>${j.score.short ? '<p class="small">Scored from the short listing only.</p>' : ''}` : `<p>${esc(j.summary)}</p>`}
     ${j.pay ? `<p><b>Estimated pay:</b> ${esc([j.pay.low, j.pay.typical, j.pay.high].filter(Boolean).join(' / ') || 'nothing reliable found')}. ${esc(j.pay.note)} ${j.pay.sources.map(s => `<a href="${esc(s.url)}">${esc(s.title || 'Source')}</a>`).join(', ')}</p>` : ''}
-    <div class="row">${btn(S.drafts.some(d => d.id === j.id) ? 'Open application' : 'Tailor my resume', 'open', j.id, 'main')}${out(j.url, 'View posting', j.id)}${btn(j.score ? 'Score again' : 'Score', 'score', j.id, 'link')}${j.pay ? '' : btn('Look up pay', 'pay', j.id, 'link')}${btn('Remove', 'deljob', j.id, 'link')}</div></div></article>`).join('') || '<p>No jobs yet. Search the boards or paste a posting to get your first score.</p>'}</section>`;
+    <div class="row">${btn(S.drafts.some(d => d.id === j.id) ? 'Open application' : 'Tailor my resume', 'open', j.id, 'main')}${out(j.url, 'View posting', j.id)}${btn(j.score ? 'Score again' : 'Score', 'score', j.id, 'link')}${j.pay ? '' : btn('Look up pay', 'pay', j.id, 'link')}${btn('I applied', 'applied', j.id, 'link')}${btn('Remove', 'deljob', j.id, 'link')}</div></div></article>`).join('') || '<p>No jobs waiting. Search the boards or paste a posting. Ones you applied for are under <a href="#applied">Applications</a>.</p>'}</section>`;
 }
 
 const STRENGTH = { direct: ['good', 'You have this'], carries: ['', 'Carries over'], gap: ['warn', 'Gap'] };
@@ -138,7 +141,7 @@ const hostOf = u => { try { return new URL(u).hostname; } catch { return ''; } }
 function tailor(S) {
   const j = S.jobs.find(x => x.id === S.jobId);
   if (!j) return `<div class="intro"><h2>Pick a job to tailor for</h2><p>Each application gets its own resume and letter, built around what that employer needs.</p></div>
-    <section>${S.jobs.map(x => `<article class="job">${scoreBox(x.score)}<div><h3>${esc(x.title)}</h3><p>${esc(x.company)}</p><div>${btn('Tailor for this', 'open', x.id)}</div></div></article>`).join('') || '<p>Add a job on the <a href="#jobs">Jobs tab</a> first.</p>'}</section>`;
+    <section>${S.jobs.filter(todo).map(x => `<article class="job">${scoreBox(x.score)}<div><h3>${esc(x.title)}</h3><p>${esc(x.company)}</p><div>${btn('Tailor for this', 'open', x.id)}</div></div></article>`).join('') || '<p>Add a job on the <a href="#jobs">Jobs tab</a> first.</p>'}</section>`;
   const d = S.drafts.find(x => x.id === j.id), plan = d?.plan;
   const head = `<div class="intro"><div>${btn('← All jobs', 'open', '', 'link')}</div><h2>${esc(j.title)}</h2><p>${esc([j.company, j.location, j.salary].filter(Boolean).join(' · '))}</p><div class="row">${out(j.url, 'View posting', j.id)}<label class="row" style="display:flex">Status <select id="status" style="width:auto" data-save="job:${j.id}:status">${Object.entries(STATUS).map(([k, v]) => opt(k, j.status, v)).join('')}</select></label></div></div>`;
   if (!j.text) return `${head}<section class="panel"><h3>Add the full posting</h3><p>The listing only has a summary. Tailoring needs the whole thing.</p>${['Indeed', 'Dice'].includes(j.board) ? `<div>${btn(`Get it from ${j.board}`, 'full', j.id, 'main')}</div>` : ''}<label>Posting text<textarea id="text-${j.id}" data-typed="text${j.id}">${esc(S.typed['text' + j.id])}</textarea></label><div>${btn('Use this text', 'usetext', j.id)}</div></section>`;

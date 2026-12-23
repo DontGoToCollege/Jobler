@@ -4,10 +4,10 @@ import { guard, fit } from './check.js';
 import { load, put, patch, refresh, remove } from './store.js';
 import { readFile, resumeDocx, letterDocx, plainText } from './files.js';
 import { takeFile, checkMap, fillDocx, shapeOf, same } from './layout.js';
-import { draw } from './views.js';
+import { draw, todo } from './views.js';
 import { BOARDS, open, readResults, readPosting } from './boards.js';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.5.2';
 const $ = id => document.getElementById(id);
 const newId = p => p + crypto.randomUUID().slice(0, 8);
 
@@ -409,7 +409,7 @@ const DO = {
   dictate,
   take: i => { const x = S.suggest.splice(i, 1)[0]; if (x.kind === 'goal') { S.goals[x.id] = x.text; saveParts('goals', x.id); } else if (x.kind === 'detail') { const o = detail(x); if (o) o[x.field] = x.text; saveParts('profile', x.id ? 'roles' : x.field === 'name' ? 'name' : 'contact'); } else { const f = S.facts.find(y => y.id === x.id); if (f) { f.text = x.text; saveFact(f); } } savePending(); render(); },
   leave: i => { S.suggest.splice(i, 1); savePending(); render(); },
-  scoreall: () => act(async () => { for (let i = 0; i < S.jobs.length; i += 12) await score(S.jobs.slice(i, i + 12)); }),
+  scoreall: () => act(async () => { const jobs = S.jobs.filter(todo); for (let i = 0; i < jobs.length; i += 12) await score(jobs.slice(i, i + 12)); }),
   copylink: id => copy(S.jobs.find(j => j.id === id).url),
   addrole: () => { S.profile.roles.unshift({ id: newId('r'), title: '', employer: '', location: '', start: '', end: '' }); saveParts('profile', 'roles'); render(); },
   delrole: id => { S.profile.roles = S.profile.roles.filter(r => r.id !== id); saveParts('profile', 'roles'); for (const f of S.facts.filter(x => x.roleId === id)) { f.roleId = ''; saveFact(f); } render(); },
@@ -431,7 +431,7 @@ const DO = {
     need(text.length > 200, 'Paste the whole posting, not only the title.');
     const r = await ask('Reading the posting…', P.readPosting(text.slice(0, 20000)), { modelTier: 'default' });
     const j = addJob({ title: str(r.title) || 'Untitled job', company: str(r.company), location: str(r.location), salary: str(r.salary), url: link(S.typed.postingurl) || (text.includes(str(r.url)) ? link(r.url) : ''), summary: '', board: '', text: text.slice(0, 20000) });
-    need(j, 'That job is already on your list.');
+    need(j, 'You already have that job. If it is not on this list, look under Applications.');
     delete S.typed.posting; delete S.typed.postingurl;
     if (S.facts.length) await score([j]);
   }),
@@ -443,6 +443,7 @@ const DO = {
     j.pay = { low: str(r.low), typical: str(r.typical), high: str(r.high), note: str(r.note), sources: list(r.sources).filter(s => link(s.url)).slice(0, 5).map(s => ({ title: str(s.title), url: link(s.url) })) };
     saveJob(j);
   }),
+  applied: id => { const j = S.jobs.find(x => x.id === id); j.status = 'applied'; j.applied ||= Date.now(); saveJob(j); toast('Moved to Applications.'); render(); },
   deljob: id => { S.jobs = S.jobs.filter(j => j.id !== id); S.drafts = S.drafts.filter(d => d.id !== id); for (const k of ['jobs', 'drafts']) remove(k, id).catch(() => {}); render(); },
   // With no id it goes back to the list.
   open: id => { S.jobId = id; if (location.hash === '#tailor') render(); else location.hash = 'tailor'; },
