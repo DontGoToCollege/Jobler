@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jobler</title>
+<meta name="claude:search" content="Jobler is a job search and resume tailoring app. A person imports their resume, answers questions that bring out forgotten accomplishments, sets goals, finds or pastes job postings, sees how well each fits, and gets a resume and cover letter rewritten for that job from their real experience. Sky blue header, white resume page, tabs. Also a resume builder, job tracker and application assistant.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <h1>Jobler</h1>
+    <nav aria-label="Sections">
+      <a href="#you">You</a><a href="#goals">Goals</a><a href="#jobs">Jobs</a><a href="#tailor">Tailor</a><a href="#applied">Applications</a>
+    </nav>
+  </div>
+</header>
+<main id="main" class="wrap" tabindex="-1"><p>Opening your workspace…</p></main>
+<div id="busy" role="status" hidden><span id="busy-text"></span><button id="stop" type="button">Stop</button></div>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

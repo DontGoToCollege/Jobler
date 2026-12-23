@@ -1,0 +1,22 @@
+# Jobler
+
+Finds jobs that fit you, and rewrites your real experience for each one, using your own Claude account.
+
+## The owner's decisions
+- **The resume piece matters most.** The best honest application someone can send, given their experience and goals, comes before search, pay, tracking or anything else.
+- **Reframe creatively, never invent.** People will flex their current job or move into another field: find wording that makes real experience relevant. The method is `RULES`, `PATHS` and `VOICES` in `web/prompts.js`.
+- **The model is the person's own Claude subscription**, through the artifact's `sample` capability. No downloaded models, no API key.
+- **No interview features.** Scope ends at the application.
+- **LinkedIn is never automated or scraped** (its rules ban it). Pasting a posting is fine.
+- Next stage: a Claude plugin that fills in application forms in the browser. The person handles passwords, new accounts and CAPTCHAs, and approves each submit.
+
+## What must not break
+- Job titles, employers and dates come from the profile, never from Claude's draft (`shownRoles` in `web/files.js`).
+- `guard()` in `web/check.js` flags numbers, credentials, ownership and lines the facts don't back. A question's text is never evidence, only the answer.
+- Searches keep only jobs and links that appear in the boards' raw results.
+- Personal data stays in `data/users/<id>/` (private even from the artifact's owner). If loading fails, stop rather than save over it. No real person's details in this repo, test data included.
+- Saved field names stay readable by newer versions.
+
+## Publishing
+- Artifact: slug `c4a9a609-c51c-4350-bf22-3c6649a65bed`. Raise `VERSION` in `web/app.js`, run `publish.ps1`, then `publish_files` with every file in `web\`.
+- Capabilities: `db`, `user`, `downloads`, `sample` with `webSearch`, and `mcp` for Indeed (`search_jobs`, `get_job_details`), ZipRecruiter and Dice (`search_jobs`).
